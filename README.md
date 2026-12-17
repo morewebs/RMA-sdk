@@ -92,4 +92,4 @@ Every doc, schema, helper, and skill in this repository uses the exact names the
 
 ## License
 
-This SDK kit (docs, skills, CLI, schemas, helper crates, and examples) is **MIT** licensed so you can build open-source or commercial plugins freely. Note that the RMA app and daemon themselves are licensed `AGPL-3.0-only`.
+This SDK kit (docs, skills, CLI, schemas, helper crates, and examples) is **MIT** licensed so you can build open-source or commercial plugins freely. The RMA app and daemon themselves are licensed `Apache-2.0` since v0.6.17 (14 December 2026); releases up to v0.6.16 were `AGPL-3.0-only`.
