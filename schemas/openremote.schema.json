@@ -6,6 +6,23 @@
   "type": "object",
   "required": ["api", "runtime"],
   "additionalProperties": true,
+  "allOf": [
+    {
+      "if": {
+        "required": ["contributes"],
+        "properties": {
+          "contributes": {
+            "required": ["hooks"],
+            "properties": { "hooks": { "type": "array", "minItems": 1 } }
+          }
+        }
+      },
+      "then": {
+        "required": ["entry"],
+        "properties": { "runtime": { "const": "process" } }
+      }
+    }
+  ],
   "properties": {
     "$schema": {
       "type": "string"
@@ -157,6 +174,12 @@
       "additionalProperties": false,
       "description": "What this plugin adds to RMA. Unknown keys (including 'harnesses') are refused at install review.",
       "properties": {
+        "hooks": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "type": "string", "enum": ["turn_start", "turn_end"] },
+          "description": "Moments of a chat turn the plugin's program hears of (runtime 'process' only): 'turn_start' may add context to a message before the App gets it, 'turn_end' is told what was said. Declaring one implies the read_chats power."
+        },
         "tools": {
           "type": "array",
           "maxItems": 16,

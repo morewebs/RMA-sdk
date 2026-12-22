@@ -42,7 +42,10 @@ COMMANDS:
       Validate Agent Skills (SKILL.md) against the Agent Skills Standard.
 
   smoke-process <plugin-dir> [--tool <name>] [--args <json>] [--ui <name>]
+                [--turn-start <message>] [--turn-end <reply>]
       Spawn a compiled process plugin with RMA's scrubbed env and test JSON-RPC stdio.
+      --turn-start sends chat/turn_start with that user message; --turn-end sends
+      chat/turn_end with that agent reply.
 
   smoke-harness <plugin-dir> [--prompt <text>]
       Run --probe, --commands, and a live spawn/prompt/shutdown NDJSON session.
@@ -168,6 +171,8 @@ async function main() {
       const rawArgs = parseFlag(args, '--args');
       const uiRequest = parseFlag(args, '--ui');
       const res = await smokeProcessPlugin(target, {
+        turnStart: parseFlag(args, '--turn-start'),
+        turnEnd: parseFlag(args, '--turn-end'),
         tool,
         arguments: rawArgs ? JSON.parse(rawArgs) : {},
         uiRequest,
@@ -177,6 +182,9 @@ async function main() {
         console.log(`[PASS] process smoke: ${target}`);
         if (res.toolReply) console.log('  tool:', JSON.stringify(res.toolReply.result));
         if (res.uiReply) console.log('  ui:', JSON.stringify(res.uiReply.result));
+        if (res.turnStartReply) console.log('  turn_start:', JSON.stringify(res.turnStartReply.result));
+        if (res.turnEndReply) console.log('  turn_end: answered');
+        for (const w of res.warnings) console.log(`  WARN: ${w}`);
       }
       return;
     }

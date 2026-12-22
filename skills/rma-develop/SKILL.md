@@ -15,7 +15,7 @@ Match the user's goal to the minimal-power surface:
 |---|---|---|
 | Composer button, sidebar view, web API widget, dictation/mic UI | JS Plugin (`runtime: "js"`) | `rma-js-plugin` |
 | Sandboxed agent tools (parsing, math, transforms, public HTTP APIs) | WASM Plugin (`runtime: "wasm"`) | `rma-wasm-plugin` |
-| Local CLI wrapper, filesystem tools, or full-stack agent tools + sidebar UI | Process Plugin (`runtime: "process"`) | `rma-process-plugin` |
+| Local CLI wrapper, filesystem tools, turn hooks (memory, added context), or full-stack agent tools + sidebar UI | Process Plugin (`runtime: "process"`) | `rma-process-plugin` |
 | Add a new coding-agent CLI as a first-class RMA App | Harness Plugin (`harness` block) or ACP (`acp-harnesses.json`) | `rma-harness-plugin` |
 | Share skills, `/` commands, `@` agents, hooks, MCP servers, or a marketplace | Content Plugin (`runtime: "content"`) / Marketplace | `rma-content-plugin` |
 | External script, dashboard, CI runner, persistent Bot, or webhook automation | Daemon HTTP/SSE API (`@morewebs/rma-sdk`) | `rma-daemon-client` |

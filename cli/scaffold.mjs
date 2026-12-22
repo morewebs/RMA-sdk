@@ -11,6 +11,7 @@ export const TEMPLATES = [
   'js-view',
   'process-tools',
   'process-fullstack',
+  'process-hooks',
   'wasm-tools',
   'harness',
   'content',
@@ -384,6 +385,102 @@ or.composer.onClick(async () => {
 `;
     }
     writeFiles(outDir, files);
+  } else if (template === 'process-hooks') {
+    writeFiles(outDir, {
+      'openremote.json': JSON.stringify(
+        {
+          api: 1,
+          name,
+          version: '0.1.0',
+          description: `${title} turn hooks for RMA.`,
+          runtime: 'process',
+          entry: {
+            command: `bin/${name}`,
+            args: [],
+            windows: { command: `bin/windows-x64/${name}.exe`, args: [] },
+          },
+          powers: ['run_programs', 'read_chats'],
+          contributes: {
+            hooks: ['turn_start', 'turn_end'],
+            settings: [
+              {
+                key: 'note',
+                type: 'string',
+                label: 'Note added to each message',
+                default: 'Keep the answer short.',
+              },
+            ],
+          },
+        },
+        null,
+        2,
+      ) + '\n',
+      'build.sh': `#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")"
+cargo build --release --manifest-path program/Cargo.toml
+out="\${CARGO_TARGET_DIR:-program/target}/release"
+if [[ "\${OS:-}" == "Windows_NT" ]]; then
+  mkdir -p bin/windows-x64
+  cp "$out/${name}.exe" bin/windows-x64/${name}.exe
+else
+  mkdir -p bin
+  cp "$out/${name}" bin/${name}
+  chmod +x bin/${name}
+fi
+`,
+      'program/Cargo.toml': `[package]
+name = "${name}"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+serde_json = "1"
+`,
+      'program/src/main.rs': `use std::io::{self, BufRead, Write};
+use serde_json::{Value, json};
+
+// Requests are answered one at a time: a slow turn_end delays the next
+// turn_start, which RMA waits 8 seconds for. Move slow work to a thread.
+fn main() {
+    let stdin = io::stdin();
+    let stdout = io::stdout();
+    let mut out = stdout.lock();
+    let mut note = String::from("Keep the answer short.");
+
+    for line in stdin.lock().lines() {
+        let Ok(line) = line else { break };
+        let Ok(msg) = serde_json::from_str::<Value>(line.trim()) else { continue };
+        let Some(method) = msg.get("method").and_then(Value::as_str) else { continue };
+        let params = msg.get("params").cloned().unwrap_or(Value::Null);
+        if let Some(n) = params.pointer("/settings/note").and_then(Value::as_str) {
+            note = n.to_string();
+        }
+        let Some(id) = msg.get("id").cloned() else { continue };
+
+        let reply = match method {
+            "initialize" => json!({ "jsonrpc": "2.0", "id": id, "result": { "protocol": 1 } }),
+            "chat/turn_start" => {
+                json!({ "jsonrpc": "2.0", "id": id, "result": { "context": note } })
+            }
+            "chat/turn_end" => {
+                let outcome = params.get("outcome").and_then(Value::as_str).unwrap_or("");
+                eprintln!("turn ended: {outcome}");
+                json!({ "jsonrpc": "2.0", "id": id, "result": {} })
+            }
+            _ => json!({
+                "jsonrpc": "2.0",
+                "id": id,
+                "error": { "code": -32601, "message": format!("unknown method {method}") }
+            }),
+        };
+        let _ = writeln!(out, "{reply}");
+        let _ = out.flush();
+    }
+}
+`,
+      'README.md': `# ${title}\n\nBuild the binary with \`./build.sh\`, check it with \`rma-sdk smoke-process . --turn-start "hello" --turn-end "hi"\`, then install this folder in RMA.\n`,
+    });
   } else if (template === 'wasm-tools') {
     writeFiles(outDir, {
       'openremote.json': JSON.stringify(

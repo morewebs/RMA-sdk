@@ -11,6 +11,7 @@ import {
   validateMarketplaceFile,
   validatePluginDir,
   validateSkillsDir,
+  resolveProcessEntry,
 } from '../cli/validate.mjs';
 import { scaffoldProject, TEMPLATES } from '../cli/scaffold.mjs';
 import { smokeHarnessPlugin, smokeProcessPlugin } from '../cli/smoke.mjs';
@@ -40,6 +41,7 @@ test('all plugin, marketplace, and ACP examples pass strict validation', () => {
     '04-wasm-json-tools',
     '05-harness-minimal',
     '06-content-team-pack',
+    '11-process-turn-memory',
   ];
   for (const ex of pluginExamples) {
     const res = validatePluginDir(join(ROOT, 'examples', ex));
@@ -91,13 +93,121 @@ test('validator catches real daemon-rejected mistakes', () => {
   }
 });
 
+test('validator holds contributes.hooks to the daemon rules', () => {
+  const tmp = mkdtempSync(join(tmpdir(), 'rma-sdk-hooks-'));
+  const check = (manifest) => {
+    writeFileSync(join(tmp, 'openremote.json'), JSON.stringify({ api: 1, name: 'memo', ...manifest }));
+    return validatePluginDir(tmp);
+  };
+  const refused = (manifest, why) => {
+    const res = check(manifest);
+    assert.ok(res.errors.some((e) => e.includes(why)), `${why}: ${JSON.stringify(res.errors)}`);
+  };
+  try {
+    writeFileSync(join(tmp, 'run'), '');
+    writeFileSync(join(tmp, 'main.js'), '');
+    const process_ = (hooks) => ({ runtime: 'process', entry: 'run', contributes: { hooks } });
+
+    for (const hooks of [['turn_start'], ['turn_end', 'turn_start'], []]) {
+      const res = check(process_(hooks));
+      assert.equal(res.ok, true, JSON.stringify(res.errors));
+    }
+    assert.equal(check({ runtime: 'process', contributes: { hooks: [] } }).ok, true);
+    assert.equal(check({ runtime: 'js', entry: 'main.js', contributes: { hooks: [] } }).ok, true);
+
+    refused({ runtime: 'process', contributes: { hooks: ['turn_end'] } }, "requires 'entry'");
+    refused({ runtime: 'js', entry: 'main.js', contributes: { hooks: ['turn_end'] } }, 'only a process plugin');
+    refused({ runtime: 'content', contributes: { hooks: ['turn_end'] } }, 'only a process plugin');
+    refused(process_(['turn_middle']), "names 'turn_middle'");
+    refused(process_(['turn_end', 'turn_end']), "two hooks are named 'turn_end'");
+    refused(process_('turn_end'), 'must be a list');
+    refused(process_(null), 'must be a list');
+    refused(process_([1]), 'must be a list');
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('turn memory example answers both hooks and recalls what it saved', async () => {
+  const dir = join(ROOT, 'examples', '11-process-turn-memory');
+  const res = await smokeProcessPlugin(dir, { turnStart: 'where is the kettle', turnEnd: 'In the pantry.' });
+  assert.deepEqual(res.turnStartReply.result, {});
+  assert.deepEqual(res.turnEndReply.result, {});
+
+  await assert.rejects(
+    smokeProcessPlugin(join(ROOT, 'examples', '03-process-workspace-inspector'), { turnStart: 'hi' }),
+    /does not declare/,
+  );
+
+  const data = mkdtempSync(join(tmpdir(), 'rma-sdk-memory-'));
+  const manifest = JSON.parse(readFileSync(join(dir, 'openremote.json'), 'utf8'));
+  const bin = join(dir, resolveProcessEntry(dir, manifest).command);
+  const run = async (method, params) => {
+    const child = spawn(bin, [], { stdio: ['pipe', 'pipe', 'inherit'] });
+    let out = '';
+    child.stdout.on('data', (c) => { out += c.toString('utf8'); });
+    const init = {
+      protocol: 1,
+      openremote: '0.0.0',
+      plugin: { id: 'turn-memory@local', name: 'turn-memory', root: dir, data, scope: 'machine' },
+      platform: 'linux',
+    };
+    child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: init })}\n`);
+    child.stdin.end(`${JSON.stringify({ jsonrpc: '2.0', id: 2, method, params })}\n`);
+    await new Promise((r) => child.once('close', r));
+    return JSON.parse(out.trim().split('\n')[1]).result;
+  };
+  try {
+    const chat = { id: 'c1', workspace: '/repo', harness: 'claude', model: null };
+    await run('chat/turn_end', {
+      chat, turn: 1, outcome: 'completed', origin: null, user: 'where is the kettle', assistant: 'In the pantry.',
+    });
+    const recalled = await run('chat/turn_start', { chat, turn: 2, text: 'kettle again', origin: null });
+    assert.match(recalled.context, /In the pantry\./);
+    const elsewhere = await run('chat/turn_start', {
+      chat: { ...chat, workspace: '/other' }, turn: 1, text: 'kettle again', origin: null,
+    });
+    assert.deepEqual(elsewhere, {});
+  } finally {
+    rmSync(data, { recursive: true, force: true });
+  }
+});
+
+test('Node process plugin helper answers turn hooks without queueing behind a slow one', async () => {
+  const input = new PassThrough();
+  const output = new PassThrough();
+  let buf = '';
+  output.on('data', (c) => { buf += c.toString('utf8'); });
+  let release;
+  const slow = new Promise((r) => { release = r; });
+
+  const { done } = startProcessPlugin({
+    input,
+    output,
+    onTurnStart: ({ text }) => {
+      release();
+      return text === 'quiet' ? undefined : `about ${text}`;
+    },
+    onTurnEnd: () => slow,
+  });
+  const send = (id, method, params) => input.write(`${JSON.stringify({ jsonrpc: '2.0', id, method, params })}\n`);
+  send(1, 'chat/turn_end', {});
+  send(2, 'chat/turn_start', { text: 'kettles' });
+  send(3, 'chat/turn_start', { text: 'quiet' });
+  input.end();
+  await done;
+
+  const replies = Object.fromEntries(buf.trim().split('\n').map((l) => JSON.parse(l)).map((r) => [r.id, r.result]));
+  assert.deepEqual(replies, { 1: {}, 2: { context: 'about kettles' }, 3: {} });
+});
+
 test('every scaffold template generates a clean, valid project', () => {
   const tmp = mkdtempSync(join(tmpdir(), 'rma-sdk-scaffold-'));
   try {
     for (const template of TEMPLATES) {
       const name = `demo-${template}`;
       const { outDir } = scaffoldProject(template, name, tmp);
-      if (['js-composer', 'js-view', 'process-tools', 'process-fullstack', 'wasm-tools', 'harness', 'content'].includes(template)) {
+      if (['js-composer', 'js-view', 'process-tools', 'process-fullstack', 'process-hooks', 'wasm-tools', 'harness', 'content'].includes(template)) {
         const res = validatePluginDir(outDir, { allowMissingBuild: true });
         assert.equal(res.ok, true, `${template} failed validation: ${JSON.stringify(res.errors)}`);
       } else if (template === 'marketplace') {

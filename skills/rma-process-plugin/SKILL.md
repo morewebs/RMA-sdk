@@ -1,6 +1,6 @@
 ---
 name: rma-process-plugin
-description: Build an RMA Process plugin (`runtime: "process"`) - native agent tools (`tools/call`), full-stack sidebar UI or composer buttons (`ui/request` via `openremote.program.request`), local CLI/filesystem wrappers, or bidirectional `chats/*` orchestration.
+description: Build an RMA Process plugin (`runtime: "process"`) - native agent tools (`tools/call`), full-stack sidebar UI or composer buttons (`ui/request` via `openremote.program.request`), local CLI/filesystem wrappers, turn hooks (`chat/turn_start`, `chat/turn_end`) for memory or added context, or bidirectional `chats/*` orchestration.
 ---
 
 # Building an RMA Process Plugin
@@ -16,6 +16,7 @@ Configure `openremote.json`:
 - `"entry"` with per-OS confined paths (`command`, `args`, `windows`, `macos`, `linux`).
 - `"powers"`: include `"run_programs"` and `"agent_tools"` when offering tools; add `"read_chats"` only if calling `chats/list` or `chats/read`; add `"network"` honestly if reaching the internet.
 - `"contributes.tools"`: up to 16 tools (`snake_case`, `input_schema` with `"type": "object"`, <= 4,096 bytes, `read_only`, `timeout_secs` 1..600).
+- Optional turn hooks: `"contributes.hooks": ["turn_start", "turn_end"]` (process only, needs `entry`, implies `read_chats`).
 - Optional full-stack UI: add `"contributes.views"` (`place: "sidebar"`) and/or `"contributes.composer_inputs"` (each button MUST declare its own relative `entry` HTML/JS file).
 
 ## 2. Implement the JSON-RPC 2.0 Stdio Protocol (v1)
@@ -26,7 +27,8 @@ Speak newline-delimited UTF-8 JSON on stdin/stdout (no `Content-Length` headers;
 3. **`tools/call`**: dispatch on `params.name` (short tool name without `<plugin>__` prefix), read `params.arguments` and `params.chat` (`id`, `workspace`, `harness`, `model`), return `{"content":[{"type":"text","text":"..."}],"isError":false}`. Use `"isError": true` for recoverable agent errors.
 4. **`ui/request`** (60s timeout): handle `window.openremote.program.request(name, params)` from your sidebar view or composer button. Return JSON immediately for long jobs and let the UI poll.
 5. **Host callbacks** (optional): send JSON-RPC requests (`chats/list`, `chats/read`, `chats/start`, `chats/prompt`, `chats/stop`) and handle `-32003` gracefully if power or project scope refuses the call.
-6. **Stdin EOF**: exit cleanly with status `0` as soon as stdin closes.
+6. **Turn hooks** (only if declared): `chat/turn_start` gets `chat`, `turn`, `text`, `origin`; answer `{"context":"..."}` or `{}` within 8s (4,000 chars per plugin, added for the App only, never shown in the chat). `chat/turn_end` gets `chat`, `turn`, `outcome`, `origin` (not null when another agent sent what `user` holds), `user`, `assistant`; answer `{}`, the reply is ignored. With `rma-plugin-sdk`, implement `on_turn_start`/`on_turn_end`; its serve loop is single threaded, so a slow `on_turn_end` delays the next `turn_start` past its 8s. Hand slow work to a thread. See `docs/process-plugins.md` and `examples/11-process-turn-memory`.
+7. **Stdin EOF**: exit cleanly with status `0` as soon as stdin closes.
 
 ## 3. Harden Subprocess & Security Boundaries
 
@@ -41,4 +43,4 @@ Process plugins run unsandboxed as the user under a scrubbed environment (`OPENR
 
 1. Compile and stage the OS binary into the path declared in `openremote.json` (plus commit/document `build.sh`).
 2. Run `node cli/rma-sdk.mjs validate <plugin-dir>` and confirm `[PASS]`.
-3. Run `node cli/rma-sdk.mjs smoke-process <plugin-dir> --tool <tool_name> [--args '<json>'] [--ui <req_name>]` and confirm `[PASS]` (verifies scrubbed env, `initialize`, stdout JSON hygiene, tool/UI replies, and clean exit on stdin EOF).
+3. Run `node cli/rma-sdk.mjs smoke-process <plugin-dir> --tool <tool_name> [--args '<json>'] [--ui <req_name>] [--turn-start <message>] [--turn-end <reply>]` and confirm `[PASS]` (verifies scrubbed env, `initialize`, stdout JSON hygiene, tool/UI replies, and clean exit on stdin EOF).

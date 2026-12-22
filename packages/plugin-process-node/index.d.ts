@@ -25,6 +25,37 @@ export interface ToolCallParams {
   };
 }
 
+/** The agent that sent a message, when the user did not. */
+export interface TurnOrigin {
+  kind: 'agent';
+  chat: string;
+  title: string;
+  report?: boolean;
+  note?: boolean;
+}
+
+export interface TurnStartParams {
+  chat: ToolCallParams['chat'];
+  turn: number;
+  /** What the user wrote, at most 100,000 characters. */
+  text: string;
+  /** Set when another agent sent the message rather than the user. */
+  origin: TurnOrigin | null;
+}
+
+export interface TurnEndParams {
+  chat: ToolCallParams['chat'];
+  turn: number;
+  outcome: 'completed' | 'interrupted' | 'failed';
+  /** Set when another agent sent what `user` holds. */
+  origin: TurnOrigin | null;
+  /** The transcript's words, at most 100,000 characters a side. */
+  user: string;
+  assistant: string;
+}
+
+export type TurnStartResult = string | { context?: string } | null | undefined | void;
+
 export interface McpContentItem {
   type: 'text' | 'image' | string;
   text?: string;
@@ -72,6 +103,10 @@ export type UiRequestHandler = (
 export interface ProcessPluginOptions {
   tools?: Record<string, ToolHandler>;
   uiRequests?: Record<string, UiRequestHandler>;
+  /** Needs `"turn_start"` in `contributes.hooks`. What it returns is added to the message the App gets. */
+  onTurnStart?: (params: TurnStartParams, ctx: ProcessPluginContext) => TurnStartResult | Promise<TurnStartResult>;
+  /** Needs `"turn_end"` in `contributes.hooks`. */
+  onTurnEnd?: (params: TurnEndParams, ctx: ProcessPluginContext) => void | Promise<void>;
   onInitialize?: (params: ProcessPluginInitParams, ctx: ProcessPluginContext) => void | Promise<void>;
   onSettingsChanged?: (settings: Record<string, unknown>, ctx: ProcessPluginContext) => void | Promise<void>;
   input?: NodeJS.ReadableStream;

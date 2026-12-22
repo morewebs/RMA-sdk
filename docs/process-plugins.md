@@ -1,9 +1,10 @@
 # Process Plugins (`runtime: "process"`)
 
-Process plugins are native programs shipped inside your plugin folder that RMA runs on demand and talks to over newline-delimited **JSON-RPC 2.0 on stdin/stdout**. They are the powerhouse runtime: one plugin can expose up to 16 MCP agent tools, run full-stack sidebar UI views and composer buttons via `ui/request`, invoke local CLIs or filesystems, and even start/read/steer/stop RMA chats.
+Process plugins are native programs shipped inside your plugin folder that RMA runs on demand and talks to over newline-delimited **JSON-RPC 2.0 on stdin/stdout**. They are the powerhouse runtime: one plugin can expose up to 16 MCP agent tools, run full-stack sidebar UI views and composer buttons via `ui/request`, invoke local CLIs or filesystems, and even start/read/steer/stop RMA chats. It can also declare [turn hooks](#turn-hooks) to add context to messages and hear what was said.
 
 Working examples & SDKs:
 - Full-stack Rust example: [`examples/03-process-workspace-inspector`](../examples/03-process-workspace-inspector)
+- Turn hooks in Rust: [`examples/11-process-turn-memory`](../examples/11-process-turn-memory)
 - Rust crate: [`packages/plugin-rust/crates/rma-plugin-sdk`](../packages/plugin-rust/crates/rma-plugin-sdk)
 - Node helper (for prototyping or Node SEA packaging): [`packages/plugin-process-node`](../packages/plugin-process-node)
 
@@ -28,7 +29,7 @@ Working examples & SDKs:
 
 ## Lifecycle & Scrubbed Environment
 
-- **Lazy start**: one process per installed plugin per machine, started on the first `tools/call` or `ui/request` (never at boot or install).
+- **Lazy start**: one process per installed plugin per machine, started on the first `tools/call`, `ui/request` or turn hook (never at boot or install).
 - **Required settings gate**: if any setting has `"required": true` and is unset, RMA fails the call before starting your binary and tells the user which setting to configure.
 - **Scrubbed environment**: RMA clears the daemon environment and passes only a small OS allowlist (`PATH`, `HOME`, `USER`, `TMPDIR`, `LANG`, Windows system paths, etc.) plus:
   - `OPENREMOTE_PLUGIN_ID` (`name@marketplace` or `name@marketplace~<project>`)
@@ -103,6 +104,62 @@ Each call is checked against the plugin's approved install record (and project s
 | `chats/start` | `agent_tools` | `{"harness","workspace"?,"model"?,"effort"?,"prompt"?}` | `{"chat": "<new-id>"}` |
 | `chats/prompt` | `agent_tools` | `{"chat": "<id>", "text": "..."}` | `{"queued": true}` |
 | `chats/stop` | `agent_tools` | `{"chat": "<id>"}` | `{"stopped": true}` |
+
+## Turn Hooks
+
+`chat/turn_start` and `chat/turn_end` are the two requests a turn hook adds to the wire protocol above.
+
+A `process` plugin can hear of a chat's turns, in every App:
+
+```json
+"contributes": { "hooks": ["turn_start", "turn_end"] }
+```
+
+- The only names are `turn_start` and `turn_end`, each listed once. `wasm`, `js` and `content` plugins are refused.
+- A plugin that declares a hook needs an `entry`, and declaring one implies `read_chats`: the install review says it reads chats. An update that adds a hook is called out like a new power.
+- An RMA without turn hooks refuses the plugin at review with `contributes.hooks is not something this OpenRemote knows`.
+
+### `chat/turn_start` (RMA -> Plugin, 8s)
+Sent before a message that opens a turn goes to the App:
+```json
+{"jsonrpc":"2.0","id":20,"method":"chat/turn_start","params":{
+  "chat":{"id":"uuid","workspace":"/repo","harness":"claude","model":null},
+  "turn":3,"text":"what the user wrote","origin":null
+}}
+```
+`origin` is set when another agent sent the message: `{"kind":"agent","chat":"<id>","title":"..."}`, plus `report` or `note` set to `true` for a worker's report to its lead. `chat.harness` is the App's id.
+
+Reply with text to add, or `{}`:
+```json
+{"jsonrpc":"2.0","id":20,"result":{"context":"Last week we chose SQLite for this project."}}
+```
+- RMA appends it to the message the App receives, inside `<rma-plugin-context plugin="name">`. It is never stored or shown in the chat.
+- All plugins together get **8 seconds**, including the time to start a program that is not running. A late or failed reply is dropped and the message goes without it. A program that was still starting carries on, ready for the next turn.
+- Each plugin gets at most **4,000 characters**, all plugins together 8,000 (4,000 for Apps that take the prompt on the command line).
+- Not sent for `/` commands, empty text, or a message folded into a running turn.
+- Interrupting or stopping while hooks run sends nothing. A chat's messages keep their order, so the next one waits.
+
+### `chat/turn_end` (RMA -> Plugin, 60s, reply ignored)
+Sent after a turn closes, without holding anything up:
+```json
+{"jsonrpc":"2.0","id":21,"method":"chat/turn_end","params":{
+  "chat":{"id":"uuid","workspace":"/repo","harness":"claude","model":null},
+  "turn":3,"outcome":"completed","origin":null,
+  "user":"what the user wrote","assistant":"what the agent replied"
+}}
+```
+`outcome` is `completed`, `interrupted` or `failed`. `user` and `assistant` are the stored transcript, so RMA's own notes and other plugins' context are not in them; each side is cut at 100,000 characters (as is `text` above). `origin` is `null` when the user wrote the message; when another agent sent it, it is the same object as in `turn_start`, so do not record `user` as the user's words then. Turns that start with `/`, or where nothing was said, are not sent. Answer `{}`.
+
+### Where hooks do not run
+Hooks run on the machine that runs the chat, only for plugins that apply to that chat. They are not sent for chats driven in an App's own terminal, for replies to an agent's questions, or at the Direct integration level.
+
+### Slow work and `turn_end`
+The `rma-plugin-sdk` serve loop is **single threaded**: it does not read the next line until the current handler returns. A `turn_end` that takes 20 seconds to save somewhere also delays the next `turn_start` past its 8 seconds, so that message goes without context, and tool calls wait behind it too. Put slow work on your own thread and return at once, as [`examples/11-process-turn-memory`](../examples/11-process-turn-memory) does. A handler written directly against the wire has the same property if it reads and handles one line at a time. The Node helper runs `onTurnStart` and `onTurnEnd` without queueing later messages behind them, so those two may overlap.
+
+Try both hooks without RMA:
+```sh
+node cli/rma-sdk.mjs smoke-process ./my-plugin --turn-start "what did we decide?" --turn-end "We chose SQLite."
+```
 
 ## Security Best Practices (Follow Worktrunk & SSH Patterns)
 

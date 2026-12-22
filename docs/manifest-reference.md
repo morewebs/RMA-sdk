@@ -16,7 +16,7 @@ Machine-readable JSON Schema: [`schemas/openremote.schema.json`](../schemas/open
 | `entry` | When plugin runs code | Confined relative path inside the plugin folder (or `{ command, args, windows, macos, linux }` for `process`). Bare PATH binaries (`node`, `python3`, `/bin/sh`) are refused. |
 | `powers` | No | Array of declared powers (below). |
 | `harness` | No | Top-level custom harness declaration (see [harness-plugins.md](harness-plugins.md)). `contributes.harnesses` is refused. |
-| `contributes` | No | Object with any subset of `tools`, `composer_inputs`, `views`, `settings`. Unknown keys are refused so nothing hides from install review. |
+| `contributes` | No | Object with any subset of `tools`, `composer_inputs`, `views`, `settings`, `hooks`. Unknown keys are refused so nothing hides from install review. |
 
 > **Tip:** Do not put `displayName` inside `openremote.json` - the daemon ignores it and formats `name` in sentence case (`prompt-templates` -> "Prompt templates"). Put `displayName` in `.claude-plugin/marketplace.json` for catalog cards.
 
@@ -31,7 +31,7 @@ RMA enforces a **review-and-pin trust model**:
 | Power | Review Label | Implied Automatically By | What RMA Gates |
 |---|---|---|---|
 | `run_programs` | Run programs on this computer | `runtime: "process"`, `harness` block, Claude hooks / `.mcp.json` / `.lsp.json` | Spawning a process plugin or harness driver |
-| `read_chats` | Read chats and project files | - | `chats/list`, `chats/read`, harness `mcp__openremote__agents_*` read tools |
+| `read_chats` | Read chats and project files | Non-empty `contributes.hooks` | `chats/list`, `chats/read`, turn hooks, harness `mcp__openremote__agents_*` read tools |
 | `agent_tools` | Give agents tools, and start, steer and stop chats | Non-empty `contributes.tools` | Exposing MCP tools, `chats/start`, `chats/prompt`/`steer`, `chats/stop`, harness `openremote` MCP server |
 | `network` | Reach the internet | - | WASM `openremote::{http,take}`, JS `openremote.fetch` |
 | `microphone` | Use the microphone | - | Adding `allow="microphone *"` to JS plugin iframes |
@@ -60,6 +60,11 @@ RMA enforces a **review-and-pin trust model**:
 - `place`: `"sidebar"`, `"machines"`, or `"settings"`. **Only `"sidebar"` currently renders in the RMA console** (as a tile under Plugins in the sidebar).
 - `icon`: same icon rules as `composer_inputs`.
 - `entry`: required relative HTML or JS file inside the plugin folder.
+
+### `contributes.hooks` (`process` only)
+- A list of `"turn_start"` and/or `"turn_end"`, each once. Any other name is refused.
+- A non-empty list requires `entry` and implies `read_chats`.
+- Protocol and limits: [Turn Hooks](process-plugins.md#turn-hooks).
 
 ### `contributes.settings` (all runtimes)
 - `key`: unique lowercase `snake_case`, <= 64 chars.

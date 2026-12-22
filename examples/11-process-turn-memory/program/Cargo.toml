@@ -1,0 +1,11 @@
+[package]
+name = "turn-memory"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+rma-plugin-sdk = { path = "../../../packages/plugin-rust/crates/rma-plugin-sdk" }
+serde_json = "1"
+
+[profile.release]
+strip = true

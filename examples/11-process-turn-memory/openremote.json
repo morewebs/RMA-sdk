@@ -1,0 +1,19 @@
+{
+  "api": 1,
+  "name": "turn-memory",
+  "version": "0.1.0",
+  "description": "Turn hooks: keeps short notes of each exchange on this computer and recalls related ones.",
+  "runtime": "process",
+  "entry": {
+    "command": "bin/turn-memory",
+    "args": [],
+    "windows": {
+      "command": "bin/windows-x64/turn-memory.exe",
+      "args": []
+    }
+  },
+  "powers": ["run_programs", "read_chats"],
+  "contributes": {
+    "hooks": ["turn_start", "turn_end"]
+  }
+}

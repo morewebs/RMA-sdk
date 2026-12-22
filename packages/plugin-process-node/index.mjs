@@ -142,6 +142,19 @@ export function startProcessPlugin(options = {}) {
         return;
       }
 
+      if (method === 'chat/turn_start') {
+        const out = await options.onTurnStart?.(params, context);
+        const added = typeof out === 'string' ? out : out?.context;
+        writeLine({ jsonrpc: '2.0', id, result: added ? { context: added } : {} });
+        return;
+      }
+
+      if (method === 'chat/turn_end') {
+        await options.onTurnEnd?.(params, context);
+        writeLine({ jsonrpc: '2.0', id, result: {} });
+        return;
+      }
+
       writeLine({
         jsonrpc: '2.0',
         id,
@@ -158,6 +171,7 @@ export function startProcessPlugin(options = {}) {
 
   const rl = createInterface({ input, crlfDelay: Infinity });
   let chain = Promise.resolve();
+  const hooks = new Set();
 
   const done = new Promise((resolve) => {
     rl.on('line', (line) => {
@@ -174,7 +188,16 @@ export function startProcessPlugin(options = {}) {
       if (parsed.id !== undefined && parsed.method === undefined) {
         void handleMessage(parsed);
       } else {
-        chain = chain.then(() => handleMessage(parsed)).catch(() => {});
+        chain = chain
+          .then(() => {
+            const handled = handleMessage(parsed);
+            if (!String(parsed.method).startsWith('chat/')) return handled;
+            // Not awaited: a slow turn hook must not hold up the next message.
+            hooks.add(handled);
+            handled.finally(() => hooks.delete(handled)).catch(() => {});
+            return undefined;
+          })
+          .catch(() => {});
       }
     });
     rl.on('close', () => {
@@ -182,7 +205,7 @@ export function startProcessPlugin(options = {}) {
         reject(new Error('stdin closed'));
       }
       pendingHost.clear();
-      chain.finally(() => resolve());
+      chain.finally(() => Promise.allSettled(hooks)).then(() => resolve());
     });
   });
 

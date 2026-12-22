@@ -45,6 +45,14 @@ function resolveBin(pluginDir, raw) {
 export async function smokeProcessPlugin(pluginDir, options = {}) {
   const dir = resolve(pluginDir);
   const manifest = JSON.parse(readFileSync(join(dir, 'openremote.json'), 'utf8'));
+  const hooks = manifest.contributes?.hooks ?? [];
+  for (const [option, hook] of [['turnStart', 'turn_start'], ['turnEnd', 'turn_end']]) {
+    if (options[option] != null && !hooks.includes(hook)) {
+      throw new Error(`Manifest does not declare contributes.hooks '${hook}', so RMA would never send it`);
+    }
+  }
+  // RMA adds read_chats to the powers of a plugin that declares a hook.
+  const powers = [...new Set([...(manifest.powers ?? []), ...(hooks.length ? ['read_chats'] : [])])];
   const entry = resolveProcessEntry(dir, manifest);
   if (!entry) throw new Error('Manifest has no process entry');
   const bin = resolveBin(dir, entry.command);
@@ -111,7 +119,7 @@ export async function smokeProcessPlugin(pluginDir, options = {}) {
         data: dataDir,
         scope: 'machine',
       },
-      powers: manifest.powers ?? [],
+      powers,
       settings: options.settings ?? {},
       platform: process.platform === 'win32' ? 'windows' : process.platform === 'darwin' ? 'macos' : 'linux',
     });
@@ -137,6 +145,37 @@ export async function smokeProcessPlugin(pluginDir, options = {}) {
       });
     }
 
+    const chat = { id: 'smoke-chat', workspace: options.workspace ?? dir, harness: 'claude', model: null };
+    const userText = options.turnStart ?? 'Hello from rma-sdk smoke test';
+    const warnings = [];
+
+    let turnStartReply = null;
+    if (options.turnStart != null) {
+      // RMA gives turn_start 8 seconds before the message goes without it.
+      turnStartReply = await rpc('chat/turn_start', { chat, turn: 1, text: userText, origin: null }, 8000);
+      const result = turnStartReply.result;
+      if (turnStartReply.error || !result || typeof result !== 'object' || Array.isArray(result)) {
+        throw new Error(`chat/turn_start must answer {} or { context }: ${JSON.stringify(turnStartReply)}`);
+      }
+      if (result.context !== undefined && typeof result.context !== 'string') {
+        throw new Error(`chat/turn_start 'context' must be a string: ${JSON.stringify(result)}`);
+      }
+      const length = [...(result.context ?? '').trim()].length;
+      if (length > 4000) warnings.push(`turn_start context is ${length} characters; RMA cuts it at 4,000`);
+    }
+
+    let turnEndReply = null;
+    if (options.turnEnd != null) {
+      turnEndReply = await rpc(
+        'chat/turn_end',
+        { chat, turn: 1, outcome: 'completed', origin: null, user: userText, assistant: options.turnEnd },
+        60000,
+      );
+      if (turnEndReply.error) {
+        throw new Error(`chat/turn_end failed: ${JSON.stringify(turnEndReply.error)}`);
+      }
+    }
+
     child.stdin.end();
     const exitCode = await new Promise((res, rej) => {
       const timer = setTimeout(() => {
@@ -156,7 +195,17 @@ export async function smokeProcessPlugin(pluginDir, options = {}) {
       throw new Error(`Process plugin exited with code ${exitCode} on stdin EOF`);
     }
 
-    return { ok: true, initReply, toolReply, uiReply, logs, stderr: stderrLines.join('') };
+    return {
+      ok: true,
+      initReply,
+      toolReply,
+      uiReply,
+      turnStartReply,
+      turnEndReply,
+      warnings,
+      logs,
+      stderr: stderrLines.join(''),
+    };
   } catch (err) {
     child.kill();
     throw err;

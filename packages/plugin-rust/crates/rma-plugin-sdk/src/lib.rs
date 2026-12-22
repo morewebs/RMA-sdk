@@ -1,10 +1,17 @@
 //! Zero-async, lightweight JSON-RPC 2.0 stdio SDK for RMA process plugins.
 //!
 //! Speaks protocol version 1 over newline-delimited JSON on stdin/stdout:
-//! - Handles `initialize`, `settings/changed`, `tools/call`, and `ui/request`.
+//! - Handles `initialize`, `settings/changed`, `tools/call`, `ui/request`, and
+//!   the turn hooks `chat/turn_start` and `chat/turn_end`.
 //! - Supports `log` notifications and bidirectional `chats/*` host callbacks
 //!   (`chats/list`, `chats/read`, `chats/start`, `chats/prompt`, `chats/stop`).
 //! - Exits cleanly when stdin closes (RMA's daemon shutdown signal).
+//!
+//! The serve loop is single threaded: one request is handled at a time, and the
+//! next line is not read until the handler returns. A slow
+//! [`PluginHandler::on_turn_end`] therefore delays the next message's
+//! [`PluginHandler::on_turn_start`] (RMA waits 8 seconds for it) as well as any
+//! tool call. Hand slow work to a thread of your own and return.
 
 use std::collections::VecDeque;
 use std::io::{self, BufRead, Write};
@@ -61,6 +68,49 @@ pub struct UiRequest {
     pub name: String,
     #[serde(default)]
     pub params: Value,
+}
+
+/// The agent that sent a message, when the user did not.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct Origin {
+    pub kind: String,
+    pub chat: String,
+    pub title: String,
+    #[serde(default)]
+    pub report: bool,
+    #[serde(default)]
+    pub note: bool,
+}
+
+/// `chat/turn_start`: a message about to go to the chat's App.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct TurnStart {
+    pub chat: ChatContext,
+    pub turn: u64,
+    pub text: String,
+    #[serde(default)]
+    pub origin: Option<Origin>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TurnOutcome {
+    Completed,
+    Interrupted,
+    Failed,
+}
+
+/// `chat/turn_end`: what was said in a turn that closed.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct TurnEnd {
+    pub chat: ChatContext,
+    pub turn: u64,
+    pub outcome: TurnOutcome,
+    /// Set when another agent sent what `user` holds.
+    #[serde(default)]
+    pub origin: Option<Origin>,
+    pub user: String,
+    pub assistant: String,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -274,6 +324,26 @@ pub trait PluginHandler {
             req.name
         )))
     }
+
+    /// Needs `"turn_start"` in `contributes.hooks`. The returned text is added
+    /// to the message the App gets; it is not shown or stored in the chat.
+    fn on_turn_start<R: BufRead, W: Write>(
+        &mut self,
+        _turn: TurnStart,
+        _host: &mut Host<'_, R, W>,
+    ) -> Result<Option<String>, RpcError> {
+        Ok(None)
+    }
+
+    /// Needs `"turn_end"` in `contributes.hooks`. RMA ignores the reply. See
+    /// the crate docs before doing anything slow here.
+    fn on_turn_end<R: BufRead, W: Write>(
+        &mut self,
+        _turn: TurnEnd,
+        _host: &mut Host<'_, R, W>,
+    ) -> Result<(), RpcError> {
+        Ok(())
+    }
 }
 
 fn write_json_line<W: Write>(writer: &mut W, value: &Value) -> io::Result<()> {
@@ -373,6 +443,39 @@ pub fn serve_io<H: PluginHandler, R: BufRead, W: Write>(
                     };
                     match handler.on_ui_request(req, &mut host) {
                         Ok(val) => json!({ "jsonrpc": "2.0", "id": id, "result": val }),
+                        Err(e) => error_reply(&id, e),
+                    }
+                }
+                Err(e) => error_reply(&id, RpcError::invalid_params(e.to_string())),
+            },
+            "chat/turn_start" => match serde_json::from_value::<TurnStart>(params) {
+                Ok(turn) => {
+                    let mut host = Host {
+                        reader,
+                        writer,
+                        pending_inbound: &mut pending_inbound,
+                        next_id: &mut next_id,
+                    };
+                    match handler.on_turn_start(turn, &mut host) {
+                        Ok(Some(context)) => {
+                            json!({ "jsonrpc": "2.0", "id": id, "result": { "context": context } })
+                        }
+                        Ok(None) => json!({ "jsonrpc": "2.0", "id": id, "result": {} }),
+                        Err(e) => error_reply(&id, e),
+                    }
+                }
+                Err(e) => error_reply(&id, RpcError::invalid_params(e.to_string())),
+            },
+            "chat/turn_end" => match serde_json::from_value::<TurnEnd>(params) {
+                Ok(turn) => {
+                    let mut host = Host {
+                        reader,
+                        writer,
+                        pending_inbound: &mut pending_inbound,
+                        next_id: &mut next_id,
+                    };
+                    match handler.on_turn_end(turn, &mut host) {
+                        Ok(()) => json!({ "jsonrpc": "2.0", "id": id, "result": {} }),
                         Err(e) => error_reply(&id, e),
                     }
                 }
@@ -515,5 +618,113 @@ mod tests {
         assert_eq!(replies[0]["result"]["protocol"], 1);
         assert_eq!(replies[1]["result"]["content"][0]["text"], "Hi, RMA!");
         assert_eq!(replies[2]["result"]["greeting"], "Hey");
+    }
+
+    fn run<H: PluginHandler>(plugin: &mut H, requests: &[Value]) -> Vec<Value> {
+        let script: String = requests.iter().map(|r| format!("{r}\n")).collect();
+        let mut out = Vec::new();
+        serve_io(plugin, &mut Cursor::new(script.into_bytes()), &mut out).unwrap();
+        String::from_utf8(out)
+            .unwrap()
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect()
+    }
+
+    fn hook(id: u64, method: &str, params: Value) -> Value {
+        json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params })
+    }
+
+    fn start_params(text: &str) -> Value {
+        json!({
+            "chat": { "id": "c1", "workspace": null, "harness": "claude", "model": null },
+            "turn": 3,
+            "text": text,
+            "origin": null
+        })
+    }
+
+    fn end_params() -> Value {
+        json!({
+            "chat": { "id": "c1", "workspace": "/repo", "harness": "claude", "model": null },
+            "turn": 3,
+            "outcome": "interrupted",
+            "origin": null,
+            "user": "asked",
+            "assistant": "answered"
+        })
+    }
+
+    #[derive(Default)]
+    struct Recorder {
+        ended: Vec<TurnEnd>,
+        origin: Option<Origin>,
+    }
+
+    impl PluginHandler for Recorder {
+        fn on_turn_start<R: BufRead, W: Write>(
+            &mut self,
+            turn: TurnStart,
+            _host: &mut Host<'_, R, W>,
+        ) -> Result<Option<String>, RpcError> {
+            self.origin = turn.origin;
+            match turn.text.as_str() {
+                "quiet" => Ok(None),
+                "broken" => Err(RpcError::internal("no memory")),
+                text => Ok(Some(format!("about {text}"))),
+            }
+        }
+
+        fn on_turn_end<R: BufRead, W: Write>(
+            &mut self,
+            turn: TurnEnd,
+            _host: &mut Host<'_, R, W>,
+        ) -> Result<(), RpcError> {
+            self.ended.push(turn);
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn turn_hooks_reach_the_handler_and_answer_in_the_hosts_shape() {
+        let mut from_agent = start_params("kettles");
+        from_agent["origin"] = json!({ "kind": "agent", "chat": "c2", "title": "Lead" });
+        let mut ended = end_params();
+        ended["origin"] = from_agent["origin"].clone();
+        let mut plugin = Recorder::default();
+        let replies = run(
+            &mut plugin,
+            &[
+                hook(1, "chat/turn_start", from_agent),
+                hook(2, "chat/turn_end", ended),
+                hook(3, "chat/turn_start", start_params("quiet")),
+                hook(4, "chat/turn_start", start_params("broken")),
+                hook(5, "chat/turn_start", json!({})),
+            ],
+        );
+        assert_eq!(replies[0]["result"], json!({ "context": "about kettles" }));
+        assert_eq!(replies[1]["result"], json!({}));
+        assert_eq!(replies[2]["result"], json!({}));
+        assert_eq!(replies[3]["error"]["message"], "no memory");
+        assert_eq!(replies[4]["error"]["code"], -32602);
+        assert_eq!(plugin.ended[0].outcome, TurnOutcome::Interrupted);
+        assert_eq!(plugin.ended[0].assistant, "answered");
+        assert_eq!(plugin.ended[0].origin.as_ref().unwrap().title, "Lead");
+        assert!(plugin.origin.is_none());
+    }
+
+    #[test]
+    fn a_handler_without_hooks_answers_them_empty() {
+        struct Plain;
+        impl PluginHandler for Plain {}
+        let replies = run(
+            &mut Plain,
+            &[
+                hook(1, "chat/turn_start", start_params("hi")),
+                hook(2, "chat/turn_end", end_params()),
+            ],
+        );
+        assert_eq!(replies.len(), 2);
+        assert!(replies.iter().all(|r| r["result"] == json!({})));
     }
 }

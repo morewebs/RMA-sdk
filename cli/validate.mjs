@@ -12,7 +12,8 @@ export const RESERVED_PLUGIN_NAMES = new Set(['stage', ...BUILTIN_HARNESS_IDS]);
 export const VALID_RUNTIMES = new Set(['process', 'wasm', 'js', 'content']);
 export const VALID_POWERS = new Set(['run_programs', 'read_chats', 'agent_tools', 'network', 'microphone']);
 export const VALID_VIEW_PLACES = new Set(['sidebar', 'machines', 'settings']);
-export const VALID_CONTRIBUTION_KEYS = new Set(['tools', 'composer_inputs', 'views', 'settings']);
+export const VALID_CONTRIBUTION_KEYS = new Set(['tools', 'composer_inputs', 'views', 'settings', 'hooks']);
+export const VALID_HOOKS = new Set(['turn_start', 'turn_end']);
 export const VALID_SETTING_TYPES = new Set(['string', 'secret', 'boolean', 'number', 'enum']);
 export const KNOWN_ICONS = new Set([
   'microphone', 'waveform', 'translate', 'sparkle', 'magicwand', 'notepencil',
@@ -208,7 +209,7 @@ export function validatePluginDir(pluginDir, options = {}) {
         if (key === 'harnesses') {
           errors.push("contributes.harnesses is refused: declare a harness in openremote.json's top-level 'harness' block");
         } else if (!VALID_CONTRIBUTION_KEYS.has(key)) {
-          errors.push(`Unknown contributes key '${key}' (allowed: tools, composer_inputs, views, settings)`);
+          errors.push(`Unknown contributes key '${key}' (allowed: tools, composer_inputs, views, settings, hooks)`);
         }
       }
     }
@@ -218,8 +219,9 @@ export function validatePluginDir(pluginDir, options = {}) {
   const hasTools = Array.isArray(contributes.tools) && contributes.tools.length > 0;
   const hasInputs = Array.isArray(contributes.composer_inputs) && contributes.composer_inputs.length > 0;
   const hasViews = Array.isArray(contributes.views) && contributes.views.length > 0;
+  const hasHooks = Array.isArray(contributes.hooks) && contributes.hooks.length > 0;
   const needsEntry =
-    (runtime === 'process' && (hasTools || hasInputs || hasViews)) ||
+    (runtime === 'process' && (hasTools || hasInputs || hasViews || hasHooks)) ||
     (runtime === 'wasm' && hasTools);
 
   if (manifest.entry == null) {
@@ -301,6 +303,27 @@ export function validatePluginDir(pluginDir, options = {}) {
     }
     if (totalSchemaBytes > 8 * 1024) {
       warnings.push(`Combined tool schemas are ${totalSchemaBytes} bytes (> 8 KiB); RMA will compact definitions behind plugin_tool_info (max 64 compact stubs)`);
+    }
+  }
+
+  // Turn hooks
+  if (contributes.hooks !== undefined) {
+    const hooks = contributes.hooks;
+    if (!Array.isArray(hooks) || hooks.some((h) => typeof h !== 'string')) {
+      errors.push('contributes.hooks must be a list of hook names');
+    } else {
+      if (hooks.length > 0 && runtime !== 'process') {
+        errors.push('only a process plugin can declare contributes.hooks');
+      }
+      const seenHooks = new Set();
+      for (const hook of hooks) {
+        if (!VALID_HOOKS.has(hook)) {
+          errors.push(`contributes.hooks names '${hook}'; it takes ${[...VALID_HOOKS].join(', ')}`);
+        } else if (seenHooks.has(hook)) {
+          errors.push(`two hooks are named '${hook}'`);
+        }
+        seenHooks.add(hook);
+      }
     }
   }
 
