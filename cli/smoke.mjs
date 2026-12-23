@@ -46,7 +46,10 @@ export async function smokeProcessPlugin(pluginDir, options = {}) {
   const dir = resolve(pluginDir);
   const manifest = JSON.parse(readFileSync(join(dir, 'openremote.json'), 'utf8'));
   const hooks = manifest.contributes?.hooks ?? [];
-  for (const [option, hook] of [['turnStart', 'turn_start'], ['turnEnd', 'turn_end']]) {
+  for (const [option, hook] of [
+    ['turnStart', 'turn_start'], ['turnEnd', 'turn_end'],
+    ['sessionStart', 'session_start'], ['toolStart', 'tool_start'], ['toolEnd', 'tool_end'],
+  ]) {
     if (options[option] != null && !hooks.includes(hook)) {
       throw new Error(`Manifest does not declare contributes.hooks '${hook}', so RMA would never send it`);
     }
@@ -164,6 +167,37 @@ export async function smokeProcessPlugin(pluginDir, options = {}) {
       if (length > 4000) warnings.push(`turn_start context is ${length} characters; RMA cuts it at 4,000`);
     }
 
+    // RMA gives these 6 seconds, then the call goes on as if nothing was said.
+    const answered = async (hook, params, keys) => {
+      const reply = await rpc(`chat/${hook}`, { chat, ...params }, hook === 'session_start' ? 8000 : 6000);
+      const result = reply.result;
+      if (reply.error || !result || typeof result !== 'object' || Array.isArray(result)) {
+        throw new Error(`chat/${hook} must answer an object: ${JSON.stringify(reply)}`);
+      }
+      for (const key of keys) {
+        if (result[key] !== undefined && typeof result[key] !== 'string') {
+          throw new Error(`chat/${hook} '${key}' must be a string: ${JSON.stringify(result)}`);
+        }
+      }
+      return reply;
+    };
+    const call = {
+      turn: 1,
+      call: 'smoke-call',
+      tool: { name: 'Bash', kind: 'shell', input: { command: options.toolStart ?? 'echo smoke' } },
+    };
+    const sessionStartReply = options.sessionStart != null
+      ? await answered('session_start', { source: options.sessionStart }, ['context'])
+      : null;
+    const toolStartReply = options.toolStart != null ? await answered('tool_start', call, ['deny']) : null;
+    const toolEndReply = options.toolEnd != null
+      ? await answered(
+        'tool_end',
+        { ...call, output: options.toolEnd, is_error: false, can_replace: true },
+        ['output', 'context'],
+      )
+      : null;
+
     let turnEndReply = null;
     if (options.turnEnd != null) {
       turnEndReply = await rpc(
@@ -202,6 +236,9 @@ export async function smokeProcessPlugin(pluginDir, options = {}) {
       uiReply,
       turnStartReply,
       turnEndReply,
+      sessionStartReply,
+      toolStartReply,
+      toolEndReply,
       warnings,
       logs,
       stderr: stderrLines.join(''),

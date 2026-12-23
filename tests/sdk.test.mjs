@@ -108,7 +108,7 @@ test('validator holds contributes.hooks to the daemon rules', () => {
     writeFileSync(join(tmp, 'main.js'), '');
     const process_ = (hooks) => ({ runtime: 'process', entry: 'run', contributes: { hooks } });
 
-    for (const hooks of [['turn_start'], ['turn_end', 'turn_start'], []]) {
+    for (const hooks of [['turn_start'], ['turn_end', 'turn_start'], ['session_start', 'tool_start', 'tool_end'], []]) {
       const res = check(process_(hooks));
       assert.equal(res.ok, true, JSON.stringify(res.errors));
     }
@@ -199,6 +199,29 @@ test('Node process plugin helper answers turn hooks without queueing behind a sl
 
   const replies = Object.fromEntries(buf.trim().split('\n').map((l) => JSON.parse(l)).map((r) => [r.id, r.result]));
   assert.deepEqual(replies, { 1: {}, 2: { context: 'about kettles' }, 3: {} });
+});
+
+test('Node process plugin helper answers the tool hooks', async () => {
+  const input = new PassThrough();
+  const output = new PassThrough();
+  let buf = '';
+  output.on('data', (c) => { buf += c.toString('utf8'); });
+  const { done } = startProcessPlugin({
+    input,
+    output,
+    onSessionStart: ({ source }) => `hello, ${source}`,
+    onToolStart: ({ tool }) => (tool.input.command === 'rm' ? { deny: 'no' } : undefined),
+    onToolEnd: ({ output: said }) => ({ output: said.slice(0, 2) }),
+  });
+  const send = (id, method, params) => input.write(`${JSON.stringify({ jsonrpc: '2.0', id, method, params })}\n`);
+  send(1, 'chat/session_start', { source: 'startup' });
+  send(2, 'chat/tool_start', { tool: { input: { command: 'rm' } } });
+  send(3, 'chat/tool_start', { tool: { input: { command: 'ls' } } });
+  send(4, 'chat/tool_end', { output: 'long' });
+  input.end();
+  await done;
+  const replies = Object.fromEntries(buf.trim().split('\n').map((l) => JSON.parse(l)).map((r) => [r.id, r.result]));
+  assert.deepEqual(replies, { 1: { context: 'hello, startup' }, 2: { deny: 'no' }, 3: {}, 4: { output: 'lo' } });
 });
 
 test('every scaffold template generates a clean, valid project', () => {
@@ -411,6 +434,9 @@ test('validator suggests requires: ["turn_hooks"] for a plugin with hooks', (t) 
   const manifest = { runtime: 'process', entry: 'run', contributes: { hooks: ['turn_end'] } };
   assert.ok(check(manifest).warnings.some((w) => w.includes('turn_hooks')));
   assert.equal(check({ ...manifest, requires: ['turn_hooks'] }).warnings.length, 0);
+  const tools = { ...manifest, contributes: { hooks: ['turn_end', 'tool_end'] } };
+  assert.ok(check({ ...tools, requires: ['turn_hooks'] }).warnings.some((w) => w.includes('tool_hooks')));
+  assert.equal(check({ ...tools, requires: ['tool_hooks'] }).warnings.length, 0);
 });
 
 test('validator warns, and never refuses, on a harness icon the host would not show', (t) => {

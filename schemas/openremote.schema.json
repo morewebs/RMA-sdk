@@ -48,7 +48,7 @@
       "type": "array",
       "items": { "type": "string" },
       "examples": [["turn_hooks"]],
-      "description": "Host features this plugin cannot run without. Known words: turn_hooks, harness_icon. RMA refuses a plugin naming a word it does not know and says it needs a newer RMA. Absent means no requirement."
+      "description": "Host features this plugin cannot run without. Known words: turn_hooks, tool_hooks, harness_icon. RMA refuses a plugin naming a word it does not know and says it needs a newer RMA. Absent means no requirement."
     },
     "runtime": {
       "type": "string",
@@ -184,8 +184,8 @@
         "hooks": {
           "type": "array",
           "uniqueItems": true,
-          "items": { "type": "string", "enum": ["turn_start", "turn_end"] },
-          "description": "Moments of a chat turn the plugin's program hears of (runtime 'process' only): 'turn_start' may add context to a message before the App gets it, 'turn_end' is told what was said. Declaring one implies the read_chats power."
+          "items": { "type": "string", "enum": ["turn_start", "turn_end", "session_start", "tool_start", "tool_end"] },
+          "description": "Moments of a chat turn the plugin's program hears of (runtime 'process' only): 'turn_start' may add context to a message before the App gets it, 'turn_end' is told what was said, 'session_start' may add context as a conversation begins, 'tool_start' may stop a tool call, 'tool_end' may shorten or add to what the agent reads of its result. Declaring one implies the read_chats power."
         },
         "tools": {
           "type": "array",

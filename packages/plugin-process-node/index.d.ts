@@ -56,6 +56,38 @@ export interface TurnEndParams {
 
 export type TurnStartResult = string | { context?: string } | null | undefined | void;
 
+export interface SessionStartParams {
+  chat: ToolCallParams['chat'];
+  /** Why the conversation is new to the plugin. */
+  source: 'startup' | 'resume' | 'clear' | 'compact';
+}
+
+export interface ToolStartParams {
+  chat: ToolCallParams['chat'];
+  turn: number;
+  /** The App's id for the call, the same at both ends. */
+  call: string;
+  tool: {
+    /** The App's own name for the tool. */
+    name: string;
+    kind: 'shell' | 'read' | 'search' | 'fetch' | 'edit' | 'mcp' | 'other';
+    /** The App's own arguments, with `command`, `path`, `url` or `pattern` under those names. */
+    input: Record<string, unknown>;
+    /** Set when a subagent makes the call. */
+    agent?: { id?: string; type?: string };
+  };
+}
+
+export interface ToolEndParams extends ToolStartParams {
+  output: string;
+  is_error: boolean;
+  /** Whether the App takes other words in the output's place. */
+  can_replace: boolean;
+}
+
+export type ToolStartResult = { deny?: string } | null | undefined | void;
+export type ToolEndResult = { output?: string; context?: string } | null | undefined | void;
+
 export interface McpContentItem {
   type: 'text' | 'image' | string;
   text?: string;
@@ -107,6 +139,12 @@ export interface ProcessPluginOptions {
   onTurnStart?: (params: TurnStartParams, ctx: ProcessPluginContext) => TurnStartResult | Promise<TurnStartResult>;
   /** Needs `"turn_end"` in `contributes.hooks`. */
   onTurnEnd?: (params: TurnEndParams, ctx: ProcessPluginContext) => void | Promise<void>;
+  /** Needs `"session_start"` in `contributes.hooks`. What it returns goes with the next message. */
+  onSessionStart?: (params: SessionStartParams, ctx: ProcessPluginContext) => TurnStartResult | Promise<TurnStartResult>;
+  /** Needs `"tool_start"` in `contributes.hooks`. The agent waits for it: 6 seconds at most. */
+  onToolStart?: (params: ToolStartParams, ctx: ProcessPluginContext) => ToolStartResult | Promise<ToolStartResult>;
+  /** Needs `"tool_end"` in `contributes.hooks`. The agent waits for it: 6 seconds at most. */
+  onToolEnd?: (params: ToolEndParams, ctx: ProcessPluginContext) => ToolEndResult | Promise<ToolEndResult>;
   onInitialize?: (params: ProcessPluginInitParams, ctx: ProcessPluginContext) => void | Promise<void>;
   onSettingsChanged?: (settings: Record<string, unknown>, ctx: ProcessPluginContext) => void | Promise<void>;
   input?: NodeJS.ReadableStream;

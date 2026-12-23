@@ -17,6 +17,7 @@ Configure `openremote.json`:
 - `"powers"`: include `"run_programs"` and `"agent_tools"` when offering tools; add `"read_chats"` only if calling `chats/list` or `chats/read`; add `"network"` honestly if reaching the internet.
 - `"contributes.tools"`: up to 16 tools (`snake_case`, `input_schema` with `"type": "object"`, <= 4,096 bytes, `read_only`, `timeout_secs` 1..600).
 - Optional turn hooks: `"contributes.hooks": ["turn_start", "turn_end"]` (process only, needs `entry`, implies `read_chats`), with `"requires": ["turn_hooks"]`.
+- Optional tool hooks: `session_start`, `tool_start` (may answer `{"deny":"why"}`) and `tool_end` (may answer `{"output":"..."}` and `{"context":"..."}`), with `"requires": ["tool_hooks"]`. The agent waits for them, 6s at most. See `docs/process-plugins.md`, Tool Hooks.
 - Optional full-stack UI: add `"contributes.views"` (`place: "sidebar"`) and/or `"contributes.composer_inputs"` (each button MUST declare its own relative `entry` HTML/JS file).
 
 ## 2. Implement the JSON-RPC 2.0 Stdio Protocol (v1)

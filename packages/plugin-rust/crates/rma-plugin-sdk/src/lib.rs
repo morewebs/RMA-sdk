@@ -2,7 +2,8 @@
 //!
 //! Speaks protocol version 1 over newline-delimited JSON on stdin/stdout:
 //! - Handles `initialize`, `settings/changed`, `tools/call`, `ui/request`, and
-//!   the turn hooks `chat/turn_start` and `chat/turn_end`.
+//!   the hooks `chat/turn_start`, `chat/turn_end`, `chat/session_start`,
+//!   `chat/tool_start` and `chat/tool_end`.
 //! - Supports `log` notifications and bidirectional `chats/*` host callbacks
 //!   (`chats/list`, `chats/read`, `chats/start`, `chats/prompt`, `chats/stop`).
 //! - Exits cleanly when stdin closes (RMA's daemon shutdown signal).
@@ -11,7 +12,8 @@
 //! next line is not read until the handler returns. A slow
 //! [`PluginHandler::on_turn_end`] therefore delays the next message's
 //! [`PluginHandler::on_turn_start`] (RMA waits 8 seconds for it) as well as any
-//! tool call. Hand slow work to a thread of your own and return.
+//! tool call. Hand slow work to a thread of your own and return. The tool hooks
+//! are the most sensitive to this: the agent waits for each, 6 seconds at most.
 
 use std::collections::VecDeque;
 use std::io::{self, BufRead, Write};
@@ -111,6 +113,64 @@ pub struct TurnEnd {
     pub origin: Option<Origin>,
     pub user: String,
     pub assistant: String,
+}
+
+/// `chat/session_start`: a conversation the plugin has not been told of.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct SessionStart {
+    pub chat: ChatContext,
+    /// `startup`, `resume`, `clear` or `compact`.
+    pub source: String,
+}
+
+/// The tool an App's agent calls.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct AppTool {
+    /// The App's own name for it.
+    pub name: String,
+    /// `shell`, `read`, `search`, `fetch`, `edit`, `mcp` or `other`.
+    pub kind: String,
+    /// The App's own arguments, with `command`, `path`, `url` or `pattern`
+    /// under those names.
+    #[serde(default)]
+    pub input: Value,
+    /// Set when a subagent makes the call: its `id` and `type`.
+    #[serde(default)]
+    pub agent: Option<Value>,
+}
+
+/// `chat/tool_start`: a tool call the agent is about to make.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct ToolStart {
+    pub chat: ChatContext,
+    pub turn: u64,
+    /// The App's id for the call, the same at both ends.
+    pub call: String,
+    pub tool: AppTool,
+}
+
+/// `chat/tool_end`: what a tool call gave.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct ToolEnd {
+    pub chat: ChatContext,
+    pub turn: u64,
+    pub call: String,
+    pub tool: AppTool,
+    pub output: String,
+    pub is_error: bool,
+    /// Whether the App takes other words in the output's place.
+    pub can_replace: bool,
+}
+
+/// What the agent reads of a finished tool call.
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+pub struct ToolEndReply {
+    /// In the output's place.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub output: Option<String>,
+    /// Beside the output.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub context: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -344,6 +404,35 @@ pub trait PluginHandler {
     ) -> Result<(), RpcError> {
         Ok(())
     }
+
+    /// Needs `"session_start"` in `contributes.hooks`. The returned text goes
+    /// with the chat's next message.
+    fn on_session_start<R: BufRead, W: Write>(
+        &mut self,
+        _session: SessionStart,
+        _host: &mut Host<'_, R, W>,
+    ) -> Result<Option<String>, RpcError> {
+        Ok(None)
+    }
+
+    /// Needs `"tool_start"` in `contributes.hooks`. A returned reason stops
+    /// the call, and the agent reads it.
+    fn on_tool_start<R: BufRead, W: Write>(
+        &mut self,
+        _call: ToolStart,
+        _host: &mut Host<'_, R, W>,
+    ) -> Result<Option<String>, RpcError> {
+        Ok(None)
+    }
+
+    /// Needs `"tool_end"` in `contributes.hooks`.
+    fn on_tool_end<R: BufRead, W: Write>(
+        &mut self,
+        _call: ToolEnd,
+        _host: &mut Host<'_, R, W>,
+    ) -> Result<ToolEndReply, RpcError> {
+        Ok(ToolEndReply::default())
+    }
 }
 
 fn write_json_line<W: Write>(writer: &mut W, value: &Value) -> io::Result<()> {
@@ -476,6 +565,57 @@ pub fn serve_io<H: PluginHandler, R: BufRead, W: Write>(
                     };
                     match handler.on_turn_end(turn, &mut host) {
                         Ok(()) => json!({ "jsonrpc": "2.0", "id": id, "result": {} }),
+                        Err(e) => error_reply(&id, e),
+                    }
+                }
+                Err(e) => error_reply(&id, RpcError::invalid_params(e.to_string())),
+            },
+            "chat/session_start" => match serde_json::from_value::<SessionStart>(params) {
+                Ok(said) => {
+                    let mut host = Host {
+                        reader,
+                        writer,
+                        pending_inbound: &mut pending_inbound,
+                        next_id: &mut next_id,
+                    };
+                    match handler.on_session_start(said, &mut host) {
+                        Ok(Some(context)) => {
+                            json!({ "jsonrpc": "2.0", "id": id, "result": { "context": context } })
+                        }
+                        Ok(None) => json!({ "jsonrpc": "2.0", "id": id, "result": {} }),
+                        Err(e) => error_reply(&id, e),
+                    }
+                }
+                Err(e) => error_reply(&id, RpcError::invalid_params(e.to_string())),
+            },
+            "chat/tool_start" => match serde_json::from_value::<ToolStart>(params) {
+                Ok(said) => {
+                    let mut host = Host {
+                        reader,
+                        writer,
+                        pending_inbound: &mut pending_inbound,
+                        next_id: &mut next_id,
+                    };
+                    match handler.on_tool_start(said, &mut host) {
+                        Ok(Some(why)) => {
+                            json!({ "jsonrpc": "2.0", "id": id, "result": { "deny": why } })
+                        }
+                        Ok(None) => json!({ "jsonrpc": "2.0", "id": id, "result": {} }),
+                        Err(e) => error_reply(&id, e),
+                    }
+                }
+                Err(e) => error_reply(&id, RpcError::invalid_params(e.to_string())),
+            },
+            "chat/tool_end" => match serde_json::from_value::<ToolEnd>(params) {
+                Ok(said) => {
+                    let mut host = Host {
+                        reader,
+                        writer,
+                        pending_inbound: &mut pending_inbound,
+                        next_id: &mut next_id,
+                    };
+                    match handler.on_tool_end(said, &mut host) {
+                        Ok(reply) => json!({ "jsonrpc": "2.0", "id": id, "result": reply }),
                         Err(e) => error_reply(&id, e),
                     }
                 }
@@ -722,9 +862,68 @@ mod tests {
             &[
                 hook(1, "chat/turn_start", start_params("hi")),
                 hook(2, "chat/turn_end", end_params()),
+                hook(3, "chat/tool_end", tool_params()),
             ],
         );
-        assert_eq!(replies.len(), 2);
+        assert_eq!(replies.len(), 3);
         assert!(replies.iter().all(|r| r["result"] == json!({})));
+    }
+
+    fn tool_params() -> Value {
+        json!({
+            "chat": { "id": "c1", "workspace": "/repo", "harness": "codex", "model": null },
+            "turn": 3,
+            "call": "call_1",
+            "tool": { "name": "exec_command", "kind": "shell", "input": { "command": "npm test" } },
+            "output": "a long log",
+            "is_error": false,
+            "can_replace": true
+        })
+    }
+
+    #[test]
+    fn tool_hooks_reach_the_handler_and_answer_in_the_hosts_shape() {
+        struct Short;
+        impl PluginHandler for Short {
+            fn on_session_start<R: BufRead, W: Write>(
+                &mut self,
+                session: SessionStart,
+                _host: &mut Host<'_, R, W>,
+            ) -> Result<Option<String>, RpcError> {
+                Ok(Some(format!("hello, {}", session.source)))
+            }
+
+            fn on_tool_start<R: BufRead, W: Write>(
+                &mut self,
+                call: ToolStart,
+                _host: &mut Host<'_, R, W>,
+            ) -> Result<Option<String>, RpcError> {
+                Ok((call.tool.kind == "shell").then(|| "not here".into()))
+            }
+
+            fn on_tool_end<R: BufRead, W: Write>(
+                &mut self,
+                call: ToolEnd,
+                _host: &mut Host<'_, R, W>,
+            ) -> Result<ToolEndReply, RpcError> {
+                Ok(ToolEndReply {
+                    output: Some(call.output[..6].to_string()),
+                    context: None,
+                })
+            }
+        }
+        let mut session = start_params("");
+        session["source"] = json!("startup");
+        let replies = run(
+            &mut Short,
+            &[
+                hook(1, "chat/session_start", session),
+                hook(2, "chat/tool_start", tool_params()),
+                hook(3, "chat/tool_end", tool_params()),
+            ],
+        );
+        assert_eq!(replies[0]["result"], json!({ "context": "hello, startup" }));
+        assert_eq!(replies[1]["result"], json!({ "deny": "not here" }));
+        assert_eq!(replies[2]["result"], json!({ "output": "a long" }));
     }
 }

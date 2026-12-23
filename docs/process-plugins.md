@@ -118,7 +118,7 @@ A `process` plugin can hear of a chat's turns, in every App:
 "contributes": { "hooks": ["turn_start", "turn_end"] }
 ```
 
-- The only names are `turn_start` and `turn_end`, each listed once. `wasm`, `js` and `content` plugins are refused.
+- Besides `turn_start` and `turn_end` there are the [tool hooks](#tool-hooks). Each name is listed once. `wasm`, `js` and `content` plugins are refused.
 - A plugin that declares a hook needs an `entry`, and declaring one implies `read_chats`: the install review says it reads chats. An update that adds a hook is called out like a new power.
 - Add `"requires": ["turn_hooks"]` so a catalog can say the plugin [needs a newer RMA](manifest-reference.md#requires).
 - An RMA without turn hooks refuses the plugin at review with `contributes.hooks is not something this OpenRemote knows`.
@@ -163,6 +163,54 @@ The `rma-plugin-sdk` serve loop is **single threaded**: it does not read the nex
 Try both hooks without RMA:
 ```sh
 node cli/rma-sdk.mjs smoke-process ./my-plugin --turn-start "what did we decide?" --turn-end "We chose SQLite."
+```
+
+## Tool Hooks
+
+A `process` plugin can also hear of each tool the agent uses, stop a call, and change what the agent reads of a result:
+
+```json
+"requires": ["tool_hooks"],
+"contributes": { "hooks": ["session_start", "tool_start", "tool_end"] }
+```
+
+They work in Claude Code, Codex, OpenCode, Pi (0.99 or later) and Grok. Antigravity does not give its hooks a tool's result, and Codex on a ChatGPT plan takes none, so neither sends them. Declaring one implies `read_chats`. A chat that is already open gets them with its next message.
+
+A hook can only stop a call. It can never approve one: a call you say nothing about still asks the user whatever it would have asked.
+
+### `chat/session_start` (RMA -> Plugin, 8s)
+Sent once per conversation, before the message that is first to go to it:
+```json
+{"jsonrpc":"2.0","id":30,"method":"chat/session_start","params":{
+  "chat":{"id":"uuid","workspace":"/repo","harness":"claude","model":null},"source":"startup"
+}}
+```
+`source` is `startup`, `resume` (the chat was there before the plugin, or before RMA restarted), `clear` or `compact`. Reply `{"context":"..."}` or `{}`. The text travels with that message as `turn_start` context does, with the same limits. After a compaction in the middle of a turn it goes with the next tool result instead.
+
+### `chat/tool_start` (RMA -> Plugin, 6s)
+```json
+{"jsonrpc":"2.0","id":31,"method":"chat/tool_start","params":{
+  "chat":{"id":"uuid","workspace":"/repo","harness":"codex","model":null},
+  "turn":3,"call":"call_1",
+  "tool":{"name":"exec_command","kind":"shell","input":{"command":"npm test"}}
+}}
+```
+`name` is the App's own. `kind` is the same in every App: `shell`, `read`, `search`, `fetch`, `edit`, `mcp` or `other`. `input` is what the App sent, with `command`, `path`, `url` and `pattern` always under those names. `tool.agent` (`{"id","type"}`) is set for a subagent's call. Reply `{"deny":"why"}` to stop the call, and the agent reads your reason, or `{}`.
+
+### `chat/tool_end` (RMA -> Plugin, 6s)
+The same, with `"output":"..."`, `"is_error":false` and `"can_replace":true`. Reply with any of:
+- `{"output":"..."}`: the agent reads this in the output's place. Ignored when `can_replace` is `false` (Claude Code's failed calls, for one). The chat still shows the user what the tool really said.
+- `{"context":"..."}`: the agent reads this beside the output, at most 4,000 characters.
+
+With several plugins, each reads the output the one before it left.
+
+- All plugins together get **6 seconds** a call. The agent waits, so answer fast. A late or failed reply is dropped and the call goes on as it was.
+- Do not shorten an `other` tool's output unless you know the tool: skills and tool lookups are instructions the agent needs whole.
+- An agent calls your own tools by a name that differs per App: `mcp__openremote__<plugin>__<tool>` in Claude Code, the same with `_` for `-` in Codex and Pi, `openremote__<plugin>-<tool>` through `use_tool` in Grok, and `tools.openremote["<plugin>__<tool>"]` inside `execute` in OpenCode.
+
+Try them without RMA:
+```sh
+node cli/rma-sdk.mjs smoke-process ./my-plugin --session-start startup --tool-start "npm test" --tool-end "ok 1"
 ```
 
 ## Security Best Practices (Follow Worktrunk & SSH Patterns)

@@ -142,10 +142,17 @@ export function startProcessPlugin(options = {}) {
         return;
       }
 
-      if (method === 'chat/turn_start') {
-        const out = await options.onTurnStart?.(params, context);
+      if (method === 'chat/turn_start' || method === 'chat/session_start') {
+        const handler = method === 'chat/turn_start' ? options.onTurnStart : options.onSessionStart;
+        const out = await handler?.(params, context);
         const added = typeof out === 'string' ? out : out?.context;
         writeLine({ jsonrpc: '2.0', id, result: added ? { context: added } : {} });
+        return;
+      }
+
+      if (method === 'chat/tool_start' || method === 'chat/tool_end') {
+        const handler = method === 'chat/tool_start' ? options.onToolStart : options.onToolEnd;
+        writeLine({ jsonrpc: '2.0', id, result: (await handler?.(params, context)) ?? {} });
         return;
       }
 

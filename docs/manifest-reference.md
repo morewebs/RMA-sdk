@@ -30,6 +30,7 @@ Machine-readable JSON Schema: [`schemas/openremote.schema.json`](../schemas/open
 | Word | The host can |
 |---|---|
 | `turn_hooks` | Send `chat/turn_start` and `chat/turn_end` to a plugin with `contributes.hooks` |
+| `tool_hooks` | Send `chat/session_start`, `chat/tool_start` and `chat/tool_end` as well |
 | `harness_icon` | Show a harness's own [`icon`](harness-plugins.md#icon) |
 
 - A word the host does not know means the plugin is refused at review, with a sentence saying it needs a newer RMA and naming the word.
@@ -80,9 +81,9 @@ RMA enforces a **review-and-pin trust model**:
 - `entry`: required relative HTML or JS file inside the plugin folder.
 
 ### `contributes.hooks` (`process` only)
-- A list of `"turn_start"` and/or `"turn_end"`, each once. Any other name is refused.
+- A list of any of `"turn_start"`, `"turn_end"`, `"session_start"`, `"tool_start"` and `"tool_end"`, each once. Any other name is refused.
 - A non-empty list requires `entry` and implies `read_chats`.
-- Protocol and limits: [Turn Hooks](process-plugins.md#turn-hooks).
+- Protocol and limits: [Turn Hooks](process-plugins.md#turn-hooks) and [Tool Hooks](process-plugins.md#tool-hooks).
 
 ### `contributes.settings` (all runtimes)
 - `key`: unique lowercase `snake_case`, <= 64 chars.

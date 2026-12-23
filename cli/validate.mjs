@@ -13,10 +13,18 @@ export const VALID_RUNTIMES = new Set(['process', 'wasm', 'js', 'content']);
 export const VALID_POWERS = new Set(['run_programs', 'read_chats', 'agent_tools', 'network', 'microphone']);
 export const VALID_VIEW_PLACES = new Set(['sidebar', 'machines', 'settings']);
 export const VALID_CONTRIBUTION_KEYS = new Set(['tools', 'composer_inputs', 'views', 'settings', 'hooks']);
-export const VALID_HOOKS = new Set(['turn_start', 'turn_end']);
+// The hooks, and the feature word a plugin that declares one requires.
+export const HOOK_REQUIRES = {
+  turn_start: 'turn_hooks',
+  turn_end: 'turn_hooks',
+  session_start: 'tool_hooks',
+  tool_start: 'tool_hooks',
+  tool_end: 'tool_hooks',
+};
+export const VALID_HOOKS = new Set(Object.keys(HOOK_REQUIRES));
 export const VALID_SETTING_TYPES = new Set(['string', 'secret', 'boolean', 'number', 'enum']);
 // Feature words a plugin's "requires" may name. The daemon refuses any other.
-export const KNOWN_REQUIRES = new Set(['turn_hooks', 'harness_icon']);
+export const KNOWN_REQUIRES = new Set(['turn_hooks', 'tool_hooks', 'harness_icon']);
 export const MAX_HARNESS_ICON_BYTES = 128 * 1024;
 export const KNOWN_ICONS = new Set([
   'microphone', 'waveform', 'translate', 'sparkle', 'magicwand', 'notepencil',
@@ -379,8 +387,12 @@ export function validatePluginDir(pluginDir, options = {}) {
     if (!Array.isArray(hooks) || hooks.some((h) => typeof h !== 'string')) {
       errors.push('contributes.hooks must be a list of hook names');
     } else {
-      if (hooks.length > 0 && !(Array.isArray(manifest.requires) && manifest.requires.includes('turn_hooks'))) {
-        warnings.push('contributes.hooks without "requires": ["turn_hooks"]; name it so a catalog can say this needs a newer RMA');
+      const required = Array.isArray(manifest.requires) ? manifest.requires : [];
+      for (const word of new Set(hooks.map((h) => HOOK_REQUIRES[h]).filter(Boolean))) {
+        // A host with tool hooks has turn hooks too.
+        if (!required.includes(word) && !required.includes('tool_hooks')) {
+          warnings.push(`contributes.hooks without "requires": ["${word}"]; name it so a catalog can say this needs a newer RMA`);
+        }
       }
       if (hooks.length > 0 && runtime !== 'process') {
         errors.push('only a process plugin can declare contributes.hooks');

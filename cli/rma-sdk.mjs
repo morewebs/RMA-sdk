@@ -43,9 +43,12 @@ COMMANDS:
 
   smoke-process <plugin-dir> [--tool <name>] [--args <json>] [--ui <name>]
                 [--turn-start <message>] [--turn-end <reply>]
+                [--session-start <source>] [--tool-start <command>] [--tool-end <output>]
       Spawn a compiled process plugin with RMA's scrubbed env and test JSON-RPC stdio.
       --turn-start sends chat/turn_start with that user message; --turn-end sends
-      chat/turn_end with that agent reply.
+      chat/turn_end with that agent reply. --session-start sends chat/session_start
+      (startup, resume, clear or compact); --tool-start and --tool-end send a shell
+      call with that command, and with that output.
 
   smoke-harness <plugin-dir> [--prompt <text>]
       Run --probe, --commands, and a live spawn/prompt/shutdown NDJSON session.
@@ -173,6 +176,9 @@ async function main() {
       const res = await smokeProcessPlugin(target, {
         turnStart: parseFlag(args, '--turn-start'),
         turnEnd: parseFlag(args, '--turn-end'),
+        sessionStart: parseFlag(args, '--session-start'),
+        toolStart: parseFlag(args, '--tool-start'),
+        toolEnd: parseFlag(args, '--tool-end'),
         tool,
         arguments: rawArgs ? JSON.parse(rawArgs) : {},
         uiRequest,
@@ -183,6 +189,11 @@ async function main() {
         if (res.toolReply) console.log('  tool:', JSON.stringify(res.toolReply.result));
         if (res.uiReply) console.log('  ui:', JSON.stringify(res.uiReply.result));
         if (res.turnStartReply) console.log('  turn_start:', JSON.stringify(res.turnStartReply.result));
+        for (const [name, reply] of [
+          ['session_start', res.sessionStartReply], ['tool_start', res.toolStartReply], ['tool_end', res.toolEndReply],
+        ]) {
+          if (reply) console.log(`  ${name}:`, JSON.stringify(reply.result));
+        }
         if (res.turnEndReply) console.log('  turn_end: answered');
         for (const w of res.warnings) console.log(`  WARN: ${w}`);
       }
