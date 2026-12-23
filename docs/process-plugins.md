@@ -168,7 +168,7 @@ Hooks run on the machine that runs the chat, only for plugins that apply to that
 ### Slow work and `turn_end`
 The `rma-plugin-sdk` serve loop is **single threaded**: it does not read the next line until the current handler returns. A `turn_end` that takes 20 seconds to save somewhere also delays the next `turn_start` past its 8 seconds, so that message goes without context, and tool calls wait behind it too. Put slow work on your own thread and return at once, as [`examples/11-process-turn-memory`](../examples/11-process-turn-memory) does. A handler written directly against the wire has the same property if it reads and handles one line at a time.
 
-In the Node helper, hooks wait for no tool, `ui/request` or other hook, so they may overlap all of these. Tools and ui requests run one at a time, each after the settings that came before it. Settings can change while one runs. Code that blocks the event loop, such as `execFileSync`, still holds up everything.
+In the Node helper, hooks wait for no tool, `ui/request` or other hook, so they may overlap all of these. They do wait for `onInitialize` and `onSettingsChanged`, so return from those two quickly and start slow work without awaiting it. Tools and ui requests run one at a time, each after the settings that came before it. Settings can change while one runs. Code that blocks the event loop, such as `execFileSync`, still holds up everything.
 
 Try both hooks without RMA:
 ```sh
@@ -184,7 +184,7 @@ A `process` plugin can also hear of each tool the agent uses, stop a call, and c
 "contributes": { "hooks": ["session_start", "tool_start", "tool_end"] }
 ```
 
-All three are sent only in Claude Code, Codex (not on a ChatGPT plan), Grok, OpenCode and Pi (0.99 or later). No other App sends them, `session_start` included. [What differs per App](#what-differs-per-app) is listed below. Declaring one implies `read_chats`. A chat that is already open gets them with its next message.
+All three are sent only in Claude Code, Codex (not on a ChatGPT plan), Grok, OpenCode and Pi (0.99 or later). No other App sends them, `session_start` included. Some Grok chats send none of them either: see [What differs per App](#what-differs-per-app). Declaring one implies `read_chats`. A chat that is already open gets them with its next message.
 
 A hook can only stop a call. It can never approve one: a call you say nothing about still asks the user whatever it would have asked.
 
@@ -211,7 +211,7 @@ Sent once per conversation, before the message that is first to go to it, and ag
 `name` is the App's own. `kind` is the same in every App: `shell`, `read`, `search`, `fetch`, `edit`, `mcp` or `other`. `input` is what the App sent, with `command`, `path`, `url` and `pattern` under those names. A field is there only when the App's call has one: `path` for a `read` or `edit` that names one file, `command` for `shell`, and so on. `apply_patch` names its files inside the patch text, so a rule on `path` alone misses them. `tool.agent` (`{"id","type"}`) is set for a subagent's call in every App that says so. Reply `{"deny":"why"}` to stop the call, and the agent reads your reason, or `{}`.
 
 ### `chat/tool_end` (RMA -> Plugin, 6s)
-The same, with `"output":"..."`, `"is_error":false` and `"can_replace":true`. `output` is always a string, `""` when the App gave none. `can_replace` is `false` for a result with anything other than text, such as a picture, and `output` then holds only its text parts, and for a result whose text RMA does not find, which comes as JSON. Some Apps have [more such cases](#what-differs-per-app). Reply with any of:
+The same, with `"output":"..."`, `"is_error":false` and `"can_replace":true`. `output` is always a string, `""` when the App gave none. `can_replace` is `false` for a result with anything other than text, such as a picture (Grok [hides some](#what-differs-per-app)), and `output` then holds only its text parts, and for a result whose text RMA does not find, which comes as JSON. Some Apps have [more such cases](#what-differs-per-app). Reply with any of:
 - `{"output":"..."}`: the agent reads this in the output's place. Ignored when `can_replace` is `false`.
 - `{"context":"..."}`: the agent reads this after the result, as a text of its own. It works when `can_replace` is `false` too. One result takes **4,000 characters** for all plugins together, `session_start` text delivered there included.
 
@@ -226,20 +226,23 @@ With several plugins, each reads the output the one before it left.
 
 For a plugin that guards calls, in every App:
 - Deny in `tool_start`. Every call that sends hooks sends that one, but not every call sends `tool_end`.
-- A deny that comes after the 6 seconds, or an error in its place, lets the call run. With `rma-plugin-sdk` a running tool or `ui/request` [holds up the hooks](#slow-work-and-turn_end), so keep those short. In the Node helper it does not.
-- Go by `tool.kind` and `tool.input`, not by `tool.name`. MCP calls have the kind `mcp` in every App, under different names.
+- A deny that comes after the 6 seconds, or an error in its place, lets the call run. With `rma-plugin-sdk` a running tool or `ui/request` [holds up the hooks](#slow-work-and-turn_end), so keep those short. In the Node helper only a slow `onInitialize` or `onSettingsChanged` does, or code that blocks the event loop.
+- For the App's own tools, go by `tool.kind` and `tool.input`, not by `tool.name`. To pick out one MCP tool, check for kind `mcp`, then match `tool.name` in both forms the table lists.
+- In Grok, all three hooks and your plugin's own tools need the agent file RMA writes for the chat. RMA cannot write it for some users who have a default agent of their own. In their Grok chats no call is checked and nothing can be denied.
 
 | App | MCP call's `name` | Calls without `tool_end` | `can_replace` is also `false` for | How the agent calls your own tool |
 |---|---|---|---|---|
 | Claude Code | `mcp__<server>__<tool>` | none | failed calls; output longer than 8 MB, of which you get the head; Glob and the default Grep, whose files come one name per line | `mcp__openremote__<plugin>__<tool>` |
 | Codex | `mcp__<server>__<tool>` | none | calls made by the agent's own script, whose `call` starts with `exec-` | as in Claude Code, with `_` for `-` |
-| Grok | `mcp__<server>__<tool>`, with the inner arguments as `input` | none | nothing more | `openremote__<plugin>-<tool>` through `use_tool` |
+| Grok | `mcp__<server>__<tool>`, with the inner arguments as `input` | none | nothing more, but see the note on pictures below | `openremote__<plugin>-<tool>` through `use_tool` |
 | OpenCode | `<server>_<tool>` | calls made inside an `execute` script | failed calls, where a `context` goes at the end of the error's text | `tools.openremote["<plugin>__<tool>"]` inside `execute` |
 | Pi | `mcp__<server>__<tool>` | calls made inside a codemode script | nothing more | as in Claude Code, with `_` for `-` |
 
 - **Codex:** a replacement would make the agent's script fail, so there only a `context` reaches the agent. Most current Codex models work only through such scripts, so their output is not shortened. An empty replacement becomes `(no output)`.
 - **OpenCode:** the agent calls MCP tools from an `execute` script, which is itself a call of kind `other` with a `tool_end` of its own.
-- **`session_start`:** a Pi without MCP gets none. Grok gets it only when its chats run from RMA's agent file.
+- **Grok, pictures:** Grok takes the pictures off some MCP results before RMA sees them. `can_replace` is then `true`, and a replacement drops the pictures.
+- **Grok, your own tools:** in a permission mode that cannot ask the user, a plugin's tool that is not marked `read_only` is refused with a reason instead of run.
+- **`session_start`:** a Pi without MCP gets none.
 
 Try them without RMA:
 ```sh

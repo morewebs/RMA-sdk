@@ -68,7 +68,7 @@ export interface ToolStartParams {
   /** The App's id for the call, the same at both ends. */
   call: string;
   tool: {
-    /** The App's own name for the tool. An MCP tool's name differs per App, its `kind` does not. */
+    /** The App's own name for the tool. An MCP tool's has two forms, listed under "What differs per App" in docs/process-plugins.md. */
     name: string;
     kind: 'shell' | 'read' | 'search' | 'fetch' | 'edit' | 'mcp' | 'other';
     /** The App's own arguments, with `command`, `path`, `url` or `pattern` under those names when the call has one. */
@@ -85,6 +85,7 @@ export interface ToolEndParams extends ToolStartParams {
   /**
    * Whether the App takes other words in the output's place. False for a result with more than text, such as a
    * picture, and for the calls listed under "What differs per App" in docs/process-plugins.md. A `context` still works.
+   * Grok takes the pictures off some MCP results first: this is then true, and a replacement drops them.
    */
   can_replace: boolean;
 }
@@ -151,7 +152,9 @@ export interface ProcessPluginOptions {
   onToolStart?: (params: ToolStartParams, ctx: ProcessPluginContext) => ToolStartResult | Promise<ToolStartResult>;
   /** Needs `"tool_end"` in `contributes.hooks`. Not every call has one. The agent waits for it: 6 seconds at most. */
   onToolEnd?: (params: ToolEndParams, ctx: ProcessPluginContext) => ToolEndResult | Promise<ToolEndResult>;
+  /** Hooks wait for it, denies included: return quickly and do not await slow work. */
   onInitialize?: (params: ProcessPluginInitParams, ctx: ProcessPluginContext) => void | Promise<void>;
+  /** Hooks wait for it, denies included: return quickly and do not await slow work. */
   onSettingsChanged?: (settings: Record<string, unknown>, ctx: ProcessPluginContext) => void | Promise<void>;
   input?: NodeJS.ReadableStream;
   output?: NodeJS.WritableStream;

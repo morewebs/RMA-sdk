@@ -170,7 +170,8 @@ pub struct ToolEnd {
     /// Whether the App takes other words in the output's place. False for a
     /// result with more than text, such as a picture, and for the calls listed
     /// under "What differs per App" in `docs/process-plugins.md`. A `context`
-    /// still works.
+    /// still works. Grok takes the pictures off some MCP results first: this is
+    /// then true, and a replacement drops them.
     pub can_replace: bool,
 }
 

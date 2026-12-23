@@ -296,7 +296,7 @@ test('Node process plugin helper answers hooks while a tool or ui request runs',
   }
 });
 
-test('Node process plugin helper runs a tool after the settings that came before it', async () => {
+test('Node process plugin helper runs tools and hooks after the settings that came before them', async () => {
   const input = new PassThrough();
   const output = new PassThrough();
   let buf = '';
@@ -309,15 +309,19 @@ test('Node process plugin helper runs a tool after the settings that came before
     tools: { read: (args, params, ctx) => `${ctx.settings.n} after ${applied.join(', ')}` },
     onInitialize: () => later('initialize'),
     onSettingsChanged: () => later('settings'),
+    onToolStart: () => ({ deny: applied.join(', ') }),
   });
   const send = (msg) => input.write(`${JSON.stringify({ jsonrpc: '2.0', ...msg })}\n`);
   send({ id: 1, method: 'initialize', params: { protocol: 1, settings: { n: 1 } } });
   send({ method: 'settings/changed', params: { settings: { n: 2 } } });
   send({ id: 2, method: 'tools/call', params: { name: 'read' } });
+  send({ id: 3, method: 'chat/tool_start', params: {} });
   input.end();
   await done;
   const replies = buf.trim().split('\n').map((l) => JSON.parse(l));
-  assert.equal(replies[1].result.content[0].text, '2 after initialize, settings');
+  const result = (id) => replies.find((r) => r.id === id).result;
+  assert.equal(result(2).content[0].text, '2 after initialize, settings');
+  assert.deepEqual(result(3), { deny: 'initialize, settings' });
 });
 
 test('process smoke warns of a hook context RMA would cut', async (t) => {
