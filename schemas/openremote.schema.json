@@ -85,6 +85,12 @@
       "type": "string",
       "description": "One-line description shown on the install review screen."
     },
+    "min_version": {
+      "type": "string",
+      "pattern": "^(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)$",
+      "examples": ["0.6.22"],
+      "description": "The oldest RMA the plugin works in (the app's version). An older one refuses it and does not list it in Discover. RMA up to 0.6.21 ignores the field."
+    },
     "requires": {
       "type": "array",
       "items": { "type": "string" },

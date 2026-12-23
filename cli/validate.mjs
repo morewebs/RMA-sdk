@@ -325,6 +325,16 @@ function checkModuleExports(path, hasTools, hasHooks, errors) {
   if (missing.length > 0) errors.push(`The wasm module does not export ${missing.join(', ')}`);
 }
 
+
+const PLAIN_VERSION = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
+
+// `min_version` in openremote.json, mirrored as metadata.openremote.min_version in a catalog.
+function checkMinVersion(min, label, errors) {
+  if (min !== undefined && (typeof min !== 'string' || !PLAIN_VERSION.test(min))) {
+    errors.push(`${label}'min_version' must be a plain RMA version such as 0.6.22`);
+  }
+}
+
 // The daemon never refuses a harness over its mark: one it can't use is
 // replaced by the generic mark, so everything here is a warning.
 function checkHarnessIcon(dir, icon, warnings) {
@@ -437,6 +447,7 @@ export function validatePluginDir(pluginDir, options = {}) {
   }
 
   checkRequires(manifest.requires, 'openremote.json ', errors);
+  checkMinVersion(manifest.min_version, 'openremote.json ', errors);
 
   const name = manifest.name ?? claudeManifest?.name ?? null;
   info.name = name;
@@ -800,12 +811,12 @@ function readPngDimensions(buf) {
   return { width: buf.readUInt32BE(16), height: buf.readUInt32BE(20) };
 }
 
-function readRequires(pluginDir) {
+function readNeeds(pluginDir) {
   try {
-    const { requires } = JSON.parse(readFileSync(join(pluginDir, 'openremote.json'), 'utf8'));
-    return Array.isArray(requires) ? requires : [];
+    const { requires, min_version } = JSON.parse(readFileSync(join(pluginDir, 'openremote.json'), 'utf8'));
+    return { requires: Array.isArray(requires) ? requires : [], minVersion: min_version };
   } catch {
-    return [];
+    return { requires: [] };
   }
 }
 
@@ -834,26 +845,41 @@ export function validateMarketplaceFile(filePath, options = {}) {
     return { ok: false, errors, warnings };
   }
 
+  if (catalog.newer_plugins !== undefined && !Array.isArray(catalog.newer_plugins)) {
+    errors.push("'newer_plugins' must be an array");
+    return { ok: false, errors, warnings };
+  }
+
   let totalIconBytes = 0;
-  for (const [i, entry] of catalog.plugins.entries()) {
-    if (!entry?.name) errors.push(`plugins[${i}] missing name`);
-    if (!entry?.source) errors.push(`plugins[${i}] missing source`);
+  const listed = ['plugins', 'newer_plugins'].flatMap((list) =>
+    (catalog[list] ?? []).map((entry, i) => [`${list}[${i}]`, entry]));
+  for (const [at, entry] of listed) {
+    if (!entry?.name) errors.push(`${at} missing name`);
+    if (!entry?.source) errors.push(`${at} missing source`);
     const requires = entry?.metadata?.openremote?.requires;
-    checkRequires(requires, `plugins[${i}] metadata.openremote `, errors);
+    const minVersion = entry?.metadata?.openremote?.min_version;
+    checkRequires(requires, `${at} metadata.openremote `, errors);
+    checkMinVersion(minVersion, `${at} metadata.openremote `, errors);
+    if (at.startsWith('newer_') && minVersion === undefined) {
+      errors.push(`${at} needs metadata.openremote.min_version; without one it belongs in 'plugins'`);
+    }
+    if (!at.startsWith('newer_') && minVersion !== undefined) {
+      warnings.push(`${at} names a min_version: RMA up to 0.6.21 ignores it and shows the plugin; list it under 'newer_plugins' to hide it there`);
+    }
     const iconRel = entry?.metadata?.openremote?.icon;
     if (iconRel) {
-      const iconPath = checkConfinedFile(marketRoot, iconRel, `plugins[${i}] icon`, errors);
+      const iconPath = checkConfinedFile(marketRoot, iconRel, `${at} icon`, errors);
       if (iconPath) {
         const buf = readFileSync(iconPath);
         totalIconBytes += buf.length;
         if (buf.length > 128 * 1024) {
-          errors.push(`plugins[${i}] icon '${iconRel}' is ${buf.length} bytes (max 128 KiB)`);
+          errors.push(`${at} icon '${iconRel}' is ${buf.length} bytes (max 128 KiB)`);
         }
         const dims = readPngDimensions(buf);
         if (!dims) {
-          errors.push(`plugins[${i}] icon '${iconRel}' is not a valid PNG`);
+          errors.push(`${at} icon '${iconRel}' is not a valid PNG`);
         } else if (dims.width > 1024 || dims.height > 1024) {
-          errors.push(`plugins[${i}] icon '${iconRel}' is ${dims.width}x${dims.height} (max 1024x1024)`);
+          errors.push(`${at} icon '${iconRel}' is ${dims.width}x${dims.height} (max 1024x1024)`);
         }
       }
     }
@@ -865,12 +891,16 @@ export function validateMarketplaceFile(filePath, options = {}) {
         for (const err of res.errors) errors.push(`${entry.name}: ${err}`);
         for (const w of res.warnings) warnings.push(`${entry.name}: ${w}`);
         const mirrored = Array.isArray(requires) ? requires : [];
-        const missing = readRequires(pluginDir).filter((w) => !mirrored.includes(w));
+        const needs = readNeeds(pluginDir);
+        if (needs.minVersion !== undefined && needs.minVersion !== minVersion) {
+          warnings.push(`${entry.name}: the plugin says min_version ${needs.minVersion}; mirror it in metadata.openremote.min_version`);
+        }
+        const missing = needs.requires.filter((w) => !mirrored.includes(w));
         if (missing.length > 0) {
           warnings.push(`${entry.name}: the plugin requires ${missing.join(', ')}; mirror it in metadata.openremote.requires`);
         }
       } else {
-        errors.push(`plugins[${i}] relative source '${entry.source}' does not exist at ${pluginDir}`);
+        errors.push(`${at} relative source '${entry.source}' does not exist at ${pluginDir}`);
       }
     }
   }

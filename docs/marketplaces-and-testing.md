@@ -69,6 +69,28 @@ Mirror the plugin's [`requires`](manifest-reference.md#requires) on its entry:
 - An update that needs something this host lacks is not offered as installable. The installed copy keeps working, and the user is told the update needs a newer RMA.
 - `rma-sdk validate-marketplace` warns when a plugin folder requires a word its entry does not mirror.
 
+### `min_version` in a catalog
+
+Mirror the plugin's [`min_version`](manifest-reference.md#min_version), and put its entry under `newer_plugins` instead of `plugins`:
+
+```json
+{
+  "name": "acme",
+  "plugins": [],
+  "newer_plugins": [
+    {
+      "name": "memory",
+      "source": "./memory",
+      "metadata": { "openremote": { "runtime": "process", "min_version": "0.6.22" } }
+    }
+  ]
+}
+```
+
+- RMA up to 0.6.21 reads `plugins` only, so it never shows a newer plugin. A later RMA reads both and leaves out what it is too old for.
+- An installed plugin stays listed: the user is told which RMA its update needs, and the installed copy keeps working.
+- The same name may be in both lists: the newer entry is used where it fits, the older one everywhere else.
+
 ## Shipping a Plugin
 
 ### Shipping per-platform binaries
