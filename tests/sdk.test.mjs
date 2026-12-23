@@ -262,6 +262,64 @@ test('Node process plugin helper aborts a cancelled call and skips one still wai
   assert.deepEqual(ran, ['wait', 3]);
 });
 
+test('Node process plugin helper answers hooks while a tool or ui request runs', { timeout: 5000 }, async () => {
+  for (const [method, name] of [['tools/call', 'slow'], ['ui/request', 'page']]) {
+    const input = new PassThrough();
+    const output = new PassThrough();
+    const replies = [];
+    let release;
+    const slow = new Promise((r) => { release = r; });
+    // The slow work ends only once the last hook is answered.
+    output.on('data', (c) => {
+      for (const line of c.toString('utf8').trim().split('\n')) replies.push(JSON.parse(line));
+      if (replies.some((r) => r.id === 4)) release('done');
+    });
+    const { done } = startProcessPlugin({
+      input,
+      output,
+      tools: { slow: () => slow },
+      uiRequests: { page: () => slow },
+      onToolStart: (params, ctx) => ({ deny: ctx.settings.why }),
+      onToolEnd: () => ({ context: 'noted' }),
+    });
+    const send = (msg) => input.write(`${JSON.stringify({ jsonrpc: '2.0', ...msg })}\n`);
+    send({ id: 1, method: 'initialize', params: { protocol: 1, settings: { why: 'old' } } });
+    send({ id: 2, method, params: { name } });
+    send({ method: 'settings/changed', params: { settings: { why: 'new' } } });
+    send({ id: 3, method: 'chat/tool_start', params: {} });
+    send({ id: 4, method: 'chat/tool_end', params: {} });
+    input.end();
+    await done;
+    assert.deepEqual(replies.map((r) => r.id), [1, 3, 4, 2], method);
+    assert.deepEqual(replies[1].result, { deny: 'new' });
+    assert.deepEqual(replies[2].result, { context: 'noted' });
+  }
+});
+
+test('Node process plugin helper runs a tool after the settings that came before it', async () => {
+  const input = new PassThrough();
+  const output = new PassThrough();
+  let buf = '';
+  output.on('data', (c) => { buf += c.toString('utf8'); });
+  const applied = [];
+  const later = (what) => new Promise((r) => { setImmediate(() => { applied.push(what); r(); }); });
+  const { done } = startProcessPlugin({
+    input,
+    output,
+    tools: { read: (args, params, ctx) => `${ctx.settings.n} after ${applied.join(', ')}` },
+    onInitialize: () => later('initialize'),
+    onSettingsChanged: () => later('settings'),
+  });
+  const send = (msg) => input.write(`${JSON.stringify({ jsonrpc: '2.0', ...msg })}\n`);
+  send({ id: 1, method: 'initialize', params: { protocol: 1, settings: { n: 1 } } });
+  send({ method: 'settings/changed', params: { settings: { n: 2 } } });
+  send({ id: 2, method: 'tools/call', params: { name: 'read' } });
+  input.end();
+  await done;
+  const replies = buf.trim().split('\n').map((l) => JSON.parse(l));
+  assert.equal(replies[1].result.content[0].text, '2 after initialize, settings');
+});
+
 test('process smoke warns of a hook context RMA would cut', async (t) => {
   const { dir, write } = pluginFolder(t);
   let node = relative(dir, process.execPath);

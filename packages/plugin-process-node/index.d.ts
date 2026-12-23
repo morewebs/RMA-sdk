@@ -68,12 +68,12 @@ export interface ToolStartParams {
   /** The App's id for the call, the same at both ends. */
   call: string;
   tool: {
-    /** The App's own name for the tool. */
+    /** The App's own name for the tool. An MCP tool's name differs per App, its `kind` does not. */
     name: string;
     kind: 'shell' | 'read' | 'search' | 'fetch' | 'edit' | 'mcp' | 'other';
     /** The App's own arguments, with `command`, `path`, `url` or `pattern` under those names when the call has one. */
     input: Record<string, unknown>;
-    /** Set when a subagent makes the call. */
+    /** Set for a subagent's call in every App that says so. */
     agent?: { id?: string; type?: string };
   };
 }
@@ -82,7 +82,10 @@ export interface ToolEndParams extends ToolStartParams {
   /** The result's text, `""` when the App gave none. */
   output: string;
   is_error: boolean;
-  /** Whether the App takes other words in the output's place. False for a result with more than text, such as a picture. */
+  /**
+   * Whether the App takes other words in the output's place. False for a result with more than text, such as a
+   * picture, and for the calls listed under "What differs per App" in docs/process-plugins.md. A `context` still works.
+   */
   can_replace: boolean;
 }
 
@@ -142,11 +145,11 @@ export interface ProcessPluginOptions {
   onTurnStart?: (params: TurnStartParams, ctx: ProcessPluginContext) => TurnStartResult | Promise<TurnStartResult>;
   /** Needs `"turn_end"` in `contributes.hooks`. */
   onTurnEnd?: (params: TurnEndParams, ctx: ProcessPluginContext) => void | Promise<void>;
-  /** Needs `"session_start"` in `contributes.hooks`. What it returns goes with the next message. */
+  /** Needs `"session_start"` in `contributes.hooks`. What it returns goes with the next message. Asked again after a compaction. */
   onSessionStart?: (params: SessionStartParams, ctx: ProcessPluginContext) => TurnStartResult | Promise<TurnStartResult>;
-  /** Needs `"tool_start"` in `contributes.hooks`. The agent waits for it: 6 seconds at most. */
+  /** Needs `"tool_start"` in `contributes.hooks`. The agent waits for it: 6 seconds at most, then the call runs. */
   onToolStart?: (params: ToolStartParams, ctx: ProcessPluginContext) => ToolStartResult | Promise<ToolStartResult>;
-  /** Needs `"tool_end"` in `contributes.hooks`. The agent waits for it: 6 seconds at most. */
+  /** Needs `"tool_end"` in `contributes.hooks`. Not every call has one. The agent waits for it: 6 seconds at most. */
   onToolEnd?: (params: ToolEndParams, ctx: ProcessPluginContext) => ToolEndResult | Promise<ToolEndResult>;
   onInitialize?: (params: ProcessPluginInitParams, ctx: ProcessPluginContext) => void | Promise<void>;
   onSettingsChanged?: (settings: Record<string, unknown>, ctx: ProcessPluginContext) => void | Promise<void>;

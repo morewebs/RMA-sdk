@@ -183,7 +183,11 @@ export function startProcessPlugin(options = {}) {
   }
 
   const rl = createInterface({ input, crlfDelay: Infinity });
+  // `initialize` and settings go in order. Tools and ui requests take turns on
+  // `work`, each after the settings that came before it. Hooks wait only for
+  // `chain`: RMA drops a late answer, so a running tool must not hold one up.
   let chain = Promise.resolve();
+  let work = Promise.resolve();
   const hooks = new Set();
 
   const done = new Promise((resolve) => {
@@ -208,12 +212,18 @@ export function startProcessPlugin(options = {}) {
       // can receive the daemon's JSON-RPC reply without deadlocking.
       if (parsed.id !== undefined && parsed.method === undefined) {
         void handleMessage(parsed);
+      } else if (parsed.method === 'tools/call' || parsed.method === 'ui/request') {
+        const ready = chain;
+        work = work
+          .then(() => ready)
+          .then(() => handleMessage(parsed))
+          .catch(() => {});
       } else {
         chain = chain
           .then(() => {
             const handled = handleMessage(parsed);
             if (!String(parsed.method).startsWith('chat/')) return handled;
-            // Not awaited: a slow turn hook must not hold up the next message.
+            // Not awaited: a slow hook must not hold up the next message.
             hooks.add(handled);
             handled.finally(() => hooks.delete(handled)).catch(() => {});
             return undefined;
@@ -226,7 +236,7 @@ export function startProcessPlugin(options = {}) {
         reject(new Error('stdin closed'));
       }
       pendingHost.clear();
-      chain.finally(() => Promise.allSettled(hooks)).then(() => resolve());
+      Promise.all([chain, work]).then(() => Promise.allSettled(hooks)).then(() => resolve());
     });
   });
 

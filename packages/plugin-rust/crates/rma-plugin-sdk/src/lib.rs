@@ -141,7 +141,7 @@ pub struct AppTool {
     /// under those names when the call has one.
     #[serde(default)]
     pub input: Value,
-    /// Set when a subagent makes the call: its `id` and `type`.
+    /// Set for a subagent's call in every App that says so: its `id` and `type`.
     #[serde(default)]
     pub agent: Option<Value>,
 }
@@ -168,7 +168,9 @@ pub struct ToolEnd {
     pub output: String,
     pub is_error: bool,
     /// Whether the App takes other words in the output's place. False for a
-    /// result with more than text, such as a picture.
+    /// result with more than text, such as a picture, and for the calls listed
+    /// under "What differs per App" in `docs/process-plugins.md`. A `context`
+    /// still works.
     pub can_replace: bool,
 }
 
