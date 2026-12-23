@@ -10,7 +10,11 @@ cd "$(dirname "$0")"
 native() { if command -v cygpath >/dev/null 2>&1; then cygpath -w "$1"; else printf '%s' "$1"; fi; }
 flag() { printf -- '--remap-path-prefix=%s=%s' "$(native "$1")" "$2"; }
 sep=$(printf '\037')
-target="${CARGO_TARGET_DIR:-$PWD/driver/target}"
+# Cargo says where it builds: a cargo config file can move it.
+target=$(cargo metadata --format-version 1 --no-deps --manifest-path driver/Cargo.toml |
+  sed -n 's/.*"target_directory":"\([^"]*\)".*/\1/p' | sed 's/\\\\/\\/g')
+[ -n "$target" ] || { echo "cargo did not say where it builds" >&2; exit 1; }
+if command -v cygpath >/dev/null 2>&1; then target=$(cygpath -u "$target"); fi
 CARGO_ENCODED_RUSTFLAGS="$(flag "$(cd ../.. && pwd)" /rma-sdk)$sep$(flag "${CARGO_HOME:-$HOME/.cargo}" /cargo)$sep$(flag "${RUSTUP_HOME:-$HOME/.rustup}" /rustup)$sep$(flag "$target" /target)"
 export CARGO_ENCODED_RUSTFLAGS
 # Stripping also keeps the debug-file path out of a Windows .exe.

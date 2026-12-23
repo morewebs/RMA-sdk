@@ -93,8 +93,7 @@ export function resolveProcessEntry(dir, manifest) {
 
 export function resolveHarnessDriver(manifest) {
   const driver = manifest?.harness?.driver;
-  if (!driver) return null;
-  if (typeof driver === 'string') return driver;
+  if (!driver || typeof driver !== 'object') return null;
   if (process.platform === 'win32') return driver.windows ?? driver.win32 ?? driver.default ?? null;
   if (process.platform === 'darwin') return driver.macos ?? driver.darwin ?? driver.default ?? null;
   return driver.linux ?? driver.default ?? null;
@@ -511,8 +510,15 @@ export function validatePluginDir(pluginDir, options = {}) {
     if (typeof h.name !== 'string' || !h.name.trim()) {
       errors.push('harness.name must be a non-empty display name');
     }
-    const driverRel = resolveHarnessDriver(manifest);
-    if (!driverRel) {
+    // The host reads a map of system to path and nothing else.
+    const driver = h.driver;
+    const unreadable =
+      driver !== undefined &&
+      (driver === null || typeof driver !== 'object' || Array.isArray(driver) || Object.values(driver).some((path) => typeof path !== 'string'));
+    const driverRel = unreadable ? null : resolveHarnessDriver(manifest);
+    if (unreadable) {
+      errors.push('harness.driver must be an object naming a path per system, such as { "default": "bin/my-driver" }');
+    } else if (!driverRel) {
       errors.push(`harness.driver has no executable entry for platform '${currentPlatformKey()}'`);
     } else {
       checkConfinedFile(dir, driverRel, `harness.driver (${currentPlatformKey()})`, errors, {

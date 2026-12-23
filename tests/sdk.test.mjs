@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { PassThrough } from 'node:stream';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 
 import {
   validateAcpConfigFile,
@@ -498,7 +498,7 @@ test('every build script remaps local paths and builds into the per-platform fol
   }
   for (const script of scripts) {
     const text = readFileSync(script, 'utf8');
-    for (const need of ['--remap-path-prefix', 'CARGO_HOME', 'RUSTUP_HOME', 'CARGO_TARGET_DIR']) {
+    for (const need of ['--remap-path-prefix', 'CARGO_HOME', 'RUSTUP_HOME', 'cargo metadata']) {
       assert.ok(text.includes(need), `${script} lacks ${need}`);
     }
     if (!script.includes('wasm')) {
@@ -541,5 +541,51 @@ test('committed binaries carry no path from the computer that built them', () =>
     const text = readFileSync(join(ROOT, 'examples', file)).toString('latin1');
     const found = text.match(/(?<![A-Za-z])[A-Za-z]:[\\/](?:Users|rust-target)[\\/]|\/home\/[a-z]|\/Users\/[A-Za-z]/);
     assert.equal(found, null, `${file}: ${found && text.slice(found.index, found.index + 80)}`);
+  }
+});
+
+test('validator refuses a harness driver the host cannot read', (t) => {
+  const { write, check } = pluginFolder(t);
+  write('run');
+  const harness = (driver) => check({ runtime: 'process', harness: { api: 1, id: 'memo', name: 'Memo', driver } });
+  assert.equal(harness({ default: 'run' }).ok, true);
+  for (const driver of ['run', ['run'], null, { default: 'run', linux: { command: 'run' } }]) {
+    const res = harness(driver);
+    assert.ok(res.errors.some((e) => e.includes('harness.driver must be an object')), `${JSON.stringify(driver)}: ${JSON.stringify(res.errors)}`);
+  }
+  const schema = JSON.parse(readFileSync(join(ROOT, 'schemas', 'openremote.schema.json'), 'utf8'));
+  assert.equal(schema.properties.harness.properties.driver.type, 'object');
+});
+
+// A cargo config file can move the target folder, and only cargo knows where.
+test('build scripts take programs from where cargo says it builds', async (t) => {
+  const tmp = mkdtempSync(join(tmpdir(), 'rma-sdk-target-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const stubs = {
+    uname: 'if [ "$1" = -m ]; then echo x86_64; else echo Linux; fi',
+    cargo: `case "$1" in
+  metadata) printf '{"target_directory":"%s"}' "$PWD/moved target" ;;
+  build)
+    case "$*" in
+      *wasm32*) out="moved target/wasm32-unknown-unknown/release"; name=demo_wasm_tools.wasm ;;
+      *) out="moved target/release"; name=demo-harness-driver ;;
+    esac
+    mkdir -p "$out"
+    echo "$CARGO_ENCODED_RUSTFLAGS" >"$out/$name" ;;
+esac`,
+  };
+  for (const [name, body] of Object.entries(stubs)) {
+    writeFileSync(join(tmp, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+  }
+  for (const [template, built] of [['harness', 'bin/linux-x64/demo-harness-driver'], ['wasm-tools', 'tool.wasm']]) {
+    const { outDir } = scaffoldProject(template, `demo-${template}`, tmp);
+    const run = spawnSync('sh', ['-c', 'PATH="$(cd .. && pwd):$PATH" bash build.sh'], {
+      cwd: outDir,
+      encoding: 'utf8',
+      env: { ...process.env, CARGO_TARGET_DIR: '' },
+    });
+    if (run.error?.code === 'ENOENT') return t.skip('no sh on this computer');
+    assert.equal(run.status, 0, run.stdout + run.stderr);
+    assert.match(readFileSync(join(outDir, built), 'utf8'), /moved target=\/target/);
   }
 });
