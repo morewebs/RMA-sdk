@@ -1,0 +1,61 @@
+{
+  "api": 1,
+  "name": "file-index",
+  "version": "0.1.0",
+  "description": "Status and actions: indexes the names of the files in a folder you pick, so agents can find them.",
+  "runtime": "process",
+  "entry": {
+    "command": "bin/file-index",
+    "args": [],
+    "windows": { "command": "bin/windows-x64/file-index.exe", "args": [] },
+    "macos": { "command": "bin/macos/file-index", "args": [] },
+    "linux": { "command": "bin/linux-x64/file-index", "args": [] }
+  },
+  "powers": ["run_programs", "agent_tools"],
+  "requires": ["plugin_setup"],
+  "contributes": {
+    "start": "boot",
+    "actions": [
+      { "id": "build", "label": "Build index", "help": "Reads file names, not what is in the files." },
+      { "id": "cancel", "label": "Cancel" },
+      {
+        "id": "delete_index",
+        "label": "Delete index",
+        "confirm": "Delete the index? Your files stay as they are.",
+        "danger": true
+      }
+    ],
+    "settings": [
+      {
+        "key": "where",
+        "type": "enum",
+        "label": "Folder to index",
+        "options": [
+          { "value": "documents", "label": "Documents" },
+          { "value": "other", "label": "Another folder" }
+        ],
+        "default": "documents"
+      },
+      {
+        "key": "folder",
+        "type": "string",
+        "label": "Folder path",
+        "placeholder": "/home/me/notes",
+        "required": true,
+        "show_when": { "key": "where", "in": ["other"] }
+      }
+    ],
+    "tools": [
+      {
+        "name": "find_file",
+        "description": "Find files in the user's indexed folder by a part of their path. Returns up to 50 full paths.",
+        "input_schema": {
+          "type": "object",
+          "properties": { "text": { "type": "string", "description": "Part of the path, in any case" } },
+          "required": ["text"]
+        },
+        "read_only": true
+      }
+    ]
+  }
+}

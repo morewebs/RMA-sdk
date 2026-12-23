@@ -43,12 +43,20 @@ COMMANDS:
 
   smoke-process <plugin-dir> [--tool <name>] [--args <json>] [--ui <name>]
                 [--turn-start <message>] [--turn-end <reply>]
+                [--kind <command|steer|answer>]
                 [--session-start <source>] [--tool-start <command>] [--tool-end <output>]
+                [--chat-rewound <turn>] [--chat-deleted]
+                [--action <id>] [--settings <json>]
       Spawn a compiled process plugin with RMA's scrubbed env and test JSON-RPC stdio.
       --turn-start sends chat/turn_start with that user message; --turn-end sends
-      chat/turn_end with that agent reply. --session-start sends chat/session_start
-      (startup, resume, clear or compact); --tool-start and --tool-end send a shell
-      call with that command, and with that output.
+      chat/turn_end with that agent reply; --kind makes the message a slash command, a
+      message sent while the agent works, or an answer to its question.
+      --session-start sends chat/session_start (startup, resume, clear or compact);
+      --tool-start and --tool-end send a shell call with that command, and with that
+      output. --chat-rewound and --chat-deleted send chat/rewound from that turn and
+      chat/deleted, twice each, as a repeat must do no harm. --action presses one of
+      contributes.actions. --settings gives saved values; the rest are defaults.
+      plugin/shutdown is sent at the end to a plugin that accepts it.
 
   smoke-harness <plugin-dir> [--prompt <text>]
       Run --probe, --commands, and a live spawn/prompt/shutdown NDJSON session.
@@ -173,7 +181,13 @@ async function main() {
       const tool = parseFlag(args, '--tool');
       const rawArgs = parseFlag(args, '--args');
       const uiRequest = parseFlag(args, '--ui');
+      const rawSettings = parseFlag(args, '--settings');
       const res = await smokeProcessPlugin(target, {
+        kind: parseFlag(args, '--kind'),
+        chatRewound: parseFlag(args, '--chat-rewound'),
+        chatDeleted: args.includes('--chat-deleted') || null,
+        action: parseFlag(args, '--action'),
+        settings: rawSettings ? JSON.parse(rawSettings) : {},
         turnStart: parseFlag(args, '--turn-start'),
         turnEnd: parseFlag(args, '--turn-end'),
         sessionStart: parseFlag(args, '--session-start'),
@@ -194,7 +208,14 @@ async function main() {
         ]) {
           if (reply) console.log(`  ${name}:`, JSON.stringify(reply.result));
         }
-        if (res.turnEndReply) console.log('  turn_end: answered');
+        for (const [name, reply] of [
+          ['turn_end', res.turnEndReply], ['chat_rewound', res.chatRewoundReply],
+          ['chat_deleted', res.chatDeletedReply], ['shutdown', res.shutdownReply],
+        ]) {
+          if (reply) console.log(`  ${name}: answered`);
+        }
+        if (res.actionReply) console.log('  action:', JSON.stringify(res.actionReply.result));
+        for (const status of res.statuses) console.log('  status:', JSON.stringify(status));
         for (const w of res.warnings) console.log(`  WARN: ${w}`);
       }
       return;

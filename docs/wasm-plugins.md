@@ -37,6 +37,10 @@ Working example & Rust crate:
 
 Add `"powers": ["network"]` ONLY if your module calls `openremote::http` / `openremote::take`. RMA refuses any WASM module at install review that imports functions its powers do not grant (including any WASI import!).
 
+Two more things the manifest can say, each with its word in `requires`:
+- [`hosts`](manifest-reference.md#hosts) (`network_hosts`): the addresses `http` may ask. It is the way to reach a server on this computer, such as `http://localhost:8888`, and a short list keeps the secrets your module holds from going elsewhere.
+- [`contributes.hooks`](manifest-reference.md#contributeshooks-process-wasm-and-js-with-wasm_hooks-or-js_hooks) (`wasm_hooks`): the module then exports `or_hook`, beside `or_call` if it has tools. `rma-sdk validate` checks a built module for both.
+
 ## ABI Contract
 
 ### Required Exports

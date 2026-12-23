@@ -5,6 +5,7 @@
  */
 
 import { existsSync, readFileSync, realpathSync, statSync, readdirSync } from 'node:fs';
+import { BlockList, isIP } from 'node:net';
 import { join, resolve, sep } from 'node:path';
 
 export const BUILTIN_HARNESS_IDS = new Set(['claude', 'codex', 'grok', 'pi', 'opencode', 'agy']);
@@ -12,7 +13,7 @@ export const RESERVED_PLUGIN_NAMES = new Set(['stage', ...BUILTIN_HARNESS_IDS]);
 export const VALID_RUNTIMES = new Set(['process', 'wasm', 'js', 'content']);
 export const VALID_POWERS = new Set(['run_programs', 'read_chats', 'agent_tools', 'network', 'microphone']);
 export const VALID_VIEW_PLACES = new Set(['sidebar', 'machines', 'settings']);
-export const VALID_CONTRIBUTION_KEYS = new Set(['tools', 'composer_inputs', 'views', 'settings', 'hooks']);
+export const VALID_CONTRIBUTION_KEYS = new Set(['tools', 'composer_inputs', 'views', 'settings', 'hooks', 'start', 'actions']);
 // The hooks, and the feature word a plugin that declares one requires.
 export const HOOK_REQUIRES = {
   turn_start: 'turn_hooks',
@@ -20,11 +21,22 @@ export const HOOK_REQUIRES = {
   session_start: 'tool_hooks',
   tool_start: 'tool_hooks',
   tool_end: 'tool_hooks',
+  chat_deleted: 'chat_deleted',
+  chat_rewound: 'chat_deleted',
+  turn_command: 'turn_kinds',
+  turn_steer: 'turn_kinds',
+  turn_answer: 'turn_kinds',
 };
 export const VALID_HOOKS = new Set(Object.keys(HOOK_REQUIRES));
+export const TURN_KIND_HOOKS = ['turn_command', 'turn_steer', 'turn_answer'];
 export const VALID_SETTING_TYPES = new Set(['string', 'secret', 'boolean', 'number', 'enum']);
 // Feature words a plugin's "requires" may name. The daemon refuses any other.
-export const KNOWN_REQUIRES = new Set(['turn_hooks', 'tool_hooks', 'harness_icon']);
+export const KNOWN_REQUIRES = new Set([
+  'turn_hooks', 'tool_hooks', 'harness_icon', 'chat_deleted', 'turn_kinds',
+  'plugin_setup', 'wasm_hooks', 'js_hooks', 'network_hosts',
+]);
+export const MAX_ACTIONS = 8;
+export const MAX_HOSTS = 16;
 export const MAX_HARNESS_ICON_BYTES = 128 * 1024;
 export const KNOWN_ICONS = new Set([
   'microphone', 'waveform', 'translate', 'sparkle', 'magicwand', 'notepencil',
@@ -130,6 +142,187 @@ function checkRequires(requires, label, errors) {
   if (unknown.length > 0) {
     errors.push(`${label}needs a newer RMA: it requires ${unknown.join(', ')} (known here: ${[...KNOWN_REQUIRES].join(', ')})`);
   }
+}
+
+// The words for what the manifest uses. `status`, `shared_data` and
+// `plugin/shutdown` need plugin_setup too, but only the program shows those.
+function wordsUsed(manifest, runtime) {
+  const { hooks, settings, start, actions } = manifest.contributes ?? {};
+  const names = Array.isArray(hooks) ? hooks : [];
+  const words = new Set(names.map((h) => HOOK_REQUIRES[h]).filter(Boolean));
+  if (names.length > 0 && (runtime === 'wasm' || runtime === 'js')) words.add(`${runtime}_hooks`);
+  if (
+    start !== undefined ||
+    (Array.isArray(actions) && actions.length > 0) ||
+    (Array.isArray(settings) && settings.some((f) => f?.show_when))
+  ) {
+    words.add('plugin_setup');
+  }
+  return words;
+}
+
+// Why a value does not fit a setting, in words that follow the setting's name.
+function valueProblem(field, value) {
+  if (field.type === 'boolean') return typeof value === 'boolean' ? null : 'must be true or false';
+  if (field.type === 'number') {
+    if (typeof value !== 'number') return 'must be a number';
+    return value < (field.min ?? value) || value > (field.max ?? value) ? 'is outside its min and max' : null;
+  }
+  if (typeof value !== 'string') return 'must be text';
+  if (field.type !== 'enum') return null;
+  const options = Array.isArray(field.options) ? field.options : [];
+  return options.some((o) => (o?.value ?? o) === value) ? null : `'${value}' is not one of its options`;
+}
+
+// What shows a setting or an action is one choice or switch that is itself
+// always shown, with a value it can have.
+function checkShowWhen(when, settings, what, errors) {
+  if (when === undefined || when === null) return;
+  if (typeof when !== 'object' || typeof when.key !== 'string' || !Array.isArray(when.in)) {
+    errors.push(`${what}'s show_when must be {"key": "<setting>", "in": [<values>]}`);
+    return;
+  }
+  const on = settings.find((f) => f?.key === when.key && (f.type === 'enum' || f.type === 'boolean'));
+  if (!on) {
+    errors.push(`${what}'s show_when names '${when.key}', which is not one of the plugin's enum or boolean settings`);
+  } else if (on.show_when) {
+    errors.push(`${what}'s show_when names '${when.key}', which has a show_when of its own`);
+  } else if (when.in.length === 0) {
+    errors.push(`${what}'s show_when lists no value`);
+  } else {
+    for (const value of when.in) {
+      const why = valueProblem(on, value);
+      if (why) errors.push(`${what}'s show_when lists a value '${when.key}' can't have: it ${why}`);
+    }
+  }
+}
+
+function checkActions(actions, settings, errors) {
+  if (!Array.isArray(actions)) {
+    errors.push('contributes.actions must be a list');
+    return;
+  }
+  if (actions.length > MAX_ACTIONS) {
+    errors.push(`contributes.actions has ${actions.length} items; at most ${MAX_ACTIONS}`);
+  }
+  const seen = new Set();
+  for (const [idx, action] of actions.entries()) {
+    if (!action || typeof action !== 'object') {
+      errors.push(`contributes.actions[${idx}] must be an object`);
+      continue;
+    }
+    const { id, label } = action;
+    if (typeof id !== 'string' || !SNAKE_RE.test(id) || id.length > 48) {
+      errors.push(`Action id '${id}' must be lowercase letters, digits, and underscores (letter first, <= 48 chars)`);
+    } else if (seen.has(id)) {
+      errors.push(`Duplicate action id '${id}'`);
+    }
+    seen.add(id);
+    if (typeof label !== 'string' || !label.trim() || [...label].length > 40) {
+      errors.push(`Action '${id}' needs a label of 1..40 chars`);
+    }
+    for (const key of ['help', 'confirm']) {
+      const text = action[key] ?? '';
+      if (typeof text !== 'string' || [...text].length > 300) {
+        errors.push(`Action '${id}' ${key} must be text of at most 300 chars`);
+      }
+    }
+    if (action.danger !== undefined && typeof action.danger !== 'boolean') {
+      errors.push(`Action '${id}' danger must be true or false`);
+    }
+    checkShowWhen(action.show_when, settings, `Action '${id}'`, errors);
+  }
+}
+
+const NOT_PUBLIC = new BlockList();
+for (const [net, bits] of [
+  ['0.0.0.0', 8], ['10.0.0.0', 8], ['100.64.0.0', 10], ['127.0.0.0', 8], ['169.254.0.0', 16],
+  ['172.16.0.0', 12], ['192.0.0.0', 24], ['192.0.2.0', 24], ['192.168.0.0', 16], ['198.18.0.0', 15],
+  ['198.51.100.0', 24], ['203.0.113.0', 24], ['224.0.0.0', 3],
+]) {
+  NOT_PUBLIC.addSubnet(net, bits, 'ipv4');
+}
+for (const [net, bits] of [['fc00::', 7], ['fe80::', 10], ['fec0::', 10], ['ff00::', 8]]) {
+  NOT_PUBLIC.addSubnet(net, bits, 'ipv6');
+}
+
+// `ip` as URL writes it: an IPv6 address in lowercase hex groups.
+function isPublicIp(ip) {
+  if (isIP(ip) === 4) return !NOT_PUBLIC.check(ip, 'ipv4');
+  const [head, tail] = ip.split('::').map((half) => half.split(':').filter(Boolean).map((g) => parseInt(g, 16)));
+  const s = tail ? [...head, ...Array(8 - head.length - tail.length).fill(0), ...tail] : head;
+  const v4 = (hi, lo) => isPublicIp([hi >> 8, hi & 255, lo >> 8, lo & 255].join('.'));
+  const leadingZeros = s.findIndex((g) => g !== 0);
+  // An IPv4 address inside: compatible, mapped, NAT64 and 6to4.
+  if (leadingZeros === -1 || leadingZeros >= 6 || (leadingZeros === 5 && s[5] === 0xffff)) return v4(s[6], s[7]);
+  if (s[0] === 0x64 && s[1] === 0xff9b) return v4(s[6], s[7]);
+  if (s[0] === 0x2002) return v4(s[1], s[2]);
+  return !NOT_PUBLIC.check(ip, 'ipv6');
+}
+
+function hostProblem(base) {
+  const plain = 'must be a plain http or https address, like https://api.example.com/v1, with no wildcard';
+  const parts = /^https?:\/\/(\[[^\]/]+\]|[^:/[\]]+)(?::(\d+))?(\/.*)?$/i.exec(base);
+  if (!parts || /[*@?#\\\s]/.test(base)) return plain;
+  const [, host, port, path = ''] = parts;
+  let written;
+  try {
+    written = new URL(base).hostname;
+  } catch {
+    return plain;
+  }
+  if (written !== host) return 'must write its host out in full, in lowercase';
+  if (/%2e/i.test(path) || path.split('/').some((part) => part === '.' || part === '..')) {
+    return 'must not have . or .. in its path';
+  }
+  if (['localhost', '127.0.0.1', '[::1]'].includes(host)) {
+    return port ? null : 'is on this computer, so it must name its port';
+  }
+  if (host.endsWith('.localhost') || host === 'localhost.') return 'must be written localhost';
+  const ip = host.replace(/^\[|\]$/g, '');
+  if (isIP(ip) && !isPublicIp(ip)) {
+    return 'is on a private network: only the user can give a plugin such an address, in a text setting';
+  }
+  return null;
+}
+
+function checkHosts(manifest, runtime, errors) {
+  const { hosts } = manifest;
+  if (hosts === undefined) return;
+  if (runtime !== 'wasm' && runtime !== 'js') {
+    errors.push("'hosts' limits what a wasm or js plugin's requests reach; no other plugin takes it");
+    return;
+  }
+  // An older RMA ignores the list and says nothing, so the word is what stops it.
+  if (!Array.isArray(manifest.requires) || !manifest.requires.includes('network_hosts')) {
+    errors.push('\'hosts\' needs "requires": ["network_hosts"]: an RMA without it would ignore the list');
+  }
+  if (!Array.isArray(hosts) || hosts.some((h) => typeof h !== 'string')) {
+    errors.push("'hosts' must be a list of addresses");
+    return;
+  }
+  if (hosts.length > MAX_HOSTS) errors.push(`'hosts' names ${hosts.length} addresses; at most ${MAX_HOSTS}`);
+  for (const [idx, host] of hosts.entries()) {
+    const why = hostProblem(host);
+    if (why) errors.push(`The address '${host}' in 'hosts' ${why}`);
+    else if (hosts.indexOf(host) !== idx) errors.push(`'hosts' names '${host}' twice`);
+  }
+}
+
+// The review compiles a module and looks for what the manifest says it answers.
+function checkModuleExports(path, hasTools, hasHooks, errors) {
+  let names;
+  try {
+    names = new Set(WebAssembly.Module.exports(new WebAssembly.Module(readFileSync(path))).map((e) => e.name));
+  } catch (e) {
+    errors.push(`The wasm module does not compile: ${e.message}`);
+    return;
+  }
+  const needed = ['memory', 'or_alloc'];
+  if (hasTools || !hasHooks) needed.push('or_call');
+  if (hasHooks) needed.push('or_hook');
+  const missing = needed.filter((name) => !names.has(name));
+  if (missing.length > 0) errors.push(`The wasm module does not export ${missing.join(', ')}`);
 }
 
 // The daemon never refuses a harness over its mark: one it can't use is
@@ -284,7 +477,7 @@ export function validatePluginDir(pluginDir, options = {}) {
         if (key === 'harnesses') {
           errors.push("contributes.harnesses is refused: declare a harness in openremote.json's top-level 'harness' block");
         } else if (!VALID_CONTRIBUTION_KEYS.has(key)) {
-          errors.push(`Unknown contributes key '${key}' (allowed: tools, composer_inputs, views, settings, hooks)`);
+          errors.push(`Unknown contributes key '${key}' (allowed: ${[...VALID_CONTRIBUTION_KEYS].join(', ')})`);
         }
       }
     }
@@ -295,9 +488,12 @@ export function validatePluginDir(pluginDir, options = {}) {
   const hasInputs = Array.isArray(contributes.composer_inputs) && contributes.composer_inputs.length > 0;
   const hasViews = Array.isArray(contributes.views) && contributes.views.length > 0;
   const hasHooks = Array.isArray(contributes.hooks) && contributes.hooks.length > 0;
+  const hasActions = Array.isArray(contributes.actions) && contributes.actions.length > 0;
+  const hasStart = contributes.start !== undefined;
   const needsEntry =
-    (runtime === 'process' && (hasTools || hasInputs || hasViews || hasHooks)) ||
-    (runtime === 'wasm' && hasTools);
+    (runtime === 'process' && (hasTools || hasInputs || hasViews || hasHooks || hasActions || hasStart)) ||
+    (runtime === 'wasm' && (hasTools || hasHooks)) ||
+    (runtime === 'js' && hasHooks);
 
   if (manifest.entry == null) {
     if (needsEntry) {
@@ -306,10 +502,11 @@ export function validatePluginDir(pluginDir, options = {}) {
   } else if (runtime === 'content') {
     errors.push("A 'content' plugin runs no RMA code of its own and must not declare 'entry'");
   } else if (typeof manifest.entry === 'string') {
-    checkConfinedFile(dir, manifest.entry, 'entry', errors, {
+    const file = checkConfinedFile(dir, manifest.entry, 'entry', errors, {
       allowMissingBuild: allowMissingBuild && (runtime === 'process' || runtime === 'wasm'),
       warnings,
     });
+    if (file && runtime === 'wasm') checkModuleExports(file, hasTools, hasHooks, errors);
   } else if (typeof manifest.entry === 'object' && !Array.isArray(manifest.entry)) {
     if (runtime !== 'process') {
       errors.push("Object form 'entry' is only allowed for runtime 'process'");
@@ -381,21 +578,44 @@ export function validatePluginDir(pluginDir, options = {}) {
     }
   }
 
-  // Turn hooks
+  const required = Array.isArray(manifest.requires) ? manifest.requires : [];
+  for (const word of wordsUsed(manifest, runtime)) {
+    // A host with tool hooks has turn hooks too.
+    if (!required.includes(word) && !(word === 'turn_hooks' && required.includes('tool_hooks'))) {
+      warnings.push(`openremote.json uses what "requires": ["${word}"] stands for; name it so a catalog can say this needs a newer RMA`);
+    }
+  }
+  checkHosts(manifest, runtime, errors);
+
+  if (manifest.terminal_chats !== undefined) {
+    if (typeof manifest.terminal_chats !== 'boolean') {
+      errors.push("'terminal_chats' must be true or false");
+    } else if (manifest.terminal_chats && !hasHooks && !hasTools) {
+      errors.push("'terminal_chats' lets a plugin's hooks and tools reach chats in an App's own terminal, and this plugin has neither");
+    }
+  }
+
+  const settings = Array.isArray(contributes.settings) ? contributes.settings : [];
+  if (hasStart && contributes.start !== 'boot') {
+    errors.push('contributes.start takes one word, "boot"');
+  }
+  if (contributes.actions !== undefined) checkActions(contributes.actions, settings, errors);
+  if (runtime !== 'process' && (hasStart || hasActions)) {
+    errors.push('only a process plugin takes contributes.start and contributes.actions');
+  }
+
+  // Hooks
   if (contributes.hooks !== undefined) {
     const hooks = contributes.hooks;
     if (!Array.isArray(hooks) || hooks.some((h) => typeof h !== 'string')) {
       errors.push('contributes.hooks must be a list of hook names');
     } else {
-      const required = Array.isArray(manifest.requires) ? manifest.requires : [];
-      for (const word of new Set(hooks.map((h) => HOOK_REQUIRES[h]).filter(Boolean))) {
-        // A host with tool hooks has turn hooks too.
-        if (!required.includes(word) && !required.includes('tool_hooks')) {
-          warnings.push(`contributes.hooks without "requires": ["${word}"]; name it so a catalog can say this needs a newer RMA`);
-        }
+      if (hooks.length > 0 && runtime === 'content') {
+        errors.push("a content plugin runs nothing of its own, so it can't declare contributes.hooks");
       }
-      if (hooks.length > 0 && runtime !== 'process') {
-        errors.push('only a process plugin can declare contributes.hooks');
+      const kind = TURN_KIND_HOOKS.find((h) => hooks.includes(h));
+      if (kind && !hooks.includes('turn_start') && !hooks.includes('turn_end')) {
+        errors.push(`contributes.hooks names '${kind}', which adds to turn_start and turn_end: name one of them too`);
       }
       const seenHooks = new Set();
       for (const hook of hooks) {
@@ -483,7 +703,11 @@ export function validatePluginDir(pluginDir, options = {}) {
       }
       if (field.type === 'secret' && field.default !== undefined && field.default !== null) {
         errors.push(`Secret setting '${field.key}' must not have a default value`);
+      } else if (field.default !== undefined && field.default !== null) {
+        const why = valueProblem(field, field.default);
+        if (why) errors.push(`Setting '${field.key}' default ${why}`);
       }
+      checkShowWhen(field.show_when, settings, `Setting '${field.key}'`, errors);
       if (field.type === 'enum') {
         if (!Array.isArray(field.options) || field.options.length === 0) {
           errors.push(`Enum setting '${field.key}' must declare non-empty options`);

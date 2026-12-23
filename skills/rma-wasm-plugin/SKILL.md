@@ -12,6 +12,8 @@ Read [`../rma-develop/references/contracts.md`](../rma-develop/references/contra
 - Create a Rust library with `crate-type = ["cdylib"]` targeting `wasm32-unknown-unknown` (never WASI; RMA rejects any WASI import at install review).
 - Use `packages/plugin-rust/crates/rma-wasm-sdk` (`export_wasm_plugin!(handle);`) or manually export `memory`, `or_alloc(len: i32) -> i32`, and `or_call(ptr: i32, len: i32) -> i64` returning `(out_ptr << 32) | out_len`.
 - Configure `openremote.json` with `"api": 1`, `"runtime": "wasm"`, `"entry": "tool.wasm"`, `"contributes": { "tools": [...] }`, and `"powers": []` (add `"network"` ONLY if calling `openremote::http`/`take`).
+- To hold requests to known addresses, or to reach a server on this computer, list them in top-level `"hosts"` with `"requires": ["network_hosts"]` (the validator refuses one without the other).
+- For `contributes.hooks`, add `"requires": ["wasm_hooks"]` and export `or_hook`; `or_call` is then needed only for tools.
 
 ## 2. Respect Sandbox & Host Import Rules
 

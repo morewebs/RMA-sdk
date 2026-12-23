@@ -4,7 +4,8 @@ Process plugins are native programs shipped inside your plugin folder that RMA r
 
 Working examples & SDKs:
 - Full-stack Rust example: [`examples/03-process-workspace-inspector`](../examples/03-process-workspace-inspector)
-- Turn hooks in Rust: [`examples/11-process-turn-memory`](../examples/11-process-turn-memory)
+- Turn and chat hooks in Rust: [`examples/11-process-turn-memory`](../examples/11-process-turn-memory)
+- Status and actions in Rust: [`examples/12-process-setup`](../examples/12-process-setup)
 - Rust crate: [`packages/plugin-rust/crates/rma-plugin-sdk`](../packages/plugin-rust/crates/rma-plugin-sdk)
 - Node helper (for prototyping or Node SEA packaging): [`packages/plugin-process-node`](../packages/plugin-process-node)
 
@@ -32,14 +33,15 @@ Working examples & SDKs:
 
 ## Lifecycle & Scrubbed Environment
 
-- **Lazy start**: one process per installed plugin per machine, started on the first `tools/call`, `ui/request` or turn hook (never at boot or install).
-- **Required settings gate**: if any setting has `"required": true` and is unset, RMA fails the call before starting your binary and tells the user which setting to configure.
+- **Lazy start**: one process per installed plugin per machine, started on the first `tools/call`, `ui/request`, hook or action. Nothing starts at install. Only two things start it at boot: [`"start": "boot"`](#setup-status-and-actions), and an [event still waiting for its answer](#delivery).
+- **Required settings gate**: if any setting has `"required": true` and is unset, RMA fails the call before starting your binary and tells the user which setting to configure. A setting hidden by its [`show_when`](manifest-reference.md#show_when) is never missing.
 - **Scrubbed environment**: RMA clears the daemon environment and passes only a small OS allowlist (`PATH`, `HOME`, `USER`, `TMPDIR`, `LANG`, Windows system paths, etc.) plus:
   - `OPENREMOTE_PLUGIN_ID` (`name@marketplace` or `name@marketplace~<project>`)
   - `OPENREMOTE_PLUGIN_ROOT` (plugin install directory; also the process `cwd`)
   - `OPENREMOTE_PLUGIN_DATA` (private owner-only persistent data directory for your plugin)
+  - for a plugin with `contributes.start`: `CODEX_HOME`, `CLAUDE_CONFIG_DIR`, `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY` and `NO_PROXY`. A proxy's address can hold a password, so the review says so. Any other plugin makes these a setting.
 - **Settings & secrets arrive over JSON-RPC**, never in env vars or argv.
-- **Shutdown contract**: **when stdin closes (EOF), exit promptly with code 0.** RMA closes stdin when the plugin is disabled, updated, removed, or the daemon exits.
+- **Shutdown contract**: **when stdin closes (EOF), exit promptly with code 0.** RMA closes stdin when the plugin is disabled, updated, removed, or the daemon exits. It kills a program that is still there a second later, unless the program accepts [`plugin/shutdown`](#7-pluginshutdown-rma---plugin), which gives it longer.
 - **Crash backoff**: if a binary exits within 60s of starting, RMA backs off restarts (1s, 2s, 4s ... up to 60s).
 - **Stdout vs stderr**: stdout MUST contain ONLY UTF-8 JSON-RPC lines (max 16 MiB per line, `\n` delimited, no `Content-Length` headers). Anything written to stderr appears in daemon logs prefixed with `plugin <id>:` (truncated at 2,000 chars).
 
@@ -50,7 +52,7 @@ Working examples & SDKs:
 {"jsonrpc":"2.0","id":1,"method":"initialize","params":{
   "protocol":1,
   "openremote":"0.6.13",
-  "plugin":{"id":"my-plugin@local","name":"my-plugin","version":"0.1.0","root":"...","data":"...","scope":"machine"},
+  "plugin":{"id":"my-plugin@local","name":"my-plugin","version":"0.1.0","root":"...","data":"...","shared_data":"...","scope":"machine"},
   "powers":["run_programs","agent_tools"],
   "settings":{"prefix":"ok","api_key":"secret-value"},
   "platform":"windows"
@@ -58,8 +60,10 @@ Working examples & SDKs:
 ```
 Reply:
 ```json
-{"jsonrpc":"2.0","id":1,"result":{"protocol":1}}
+{"jsonrpc":"2.0","id":1,"result":{"protocol":1,"accepts":["redelivery","shutdown"]}}
 ```
+- `accepts` is optional. `redelivery`: a `chat/turn_end` may be sent again after it was already written to you, because you tell a repeat by its `event.id`. `shutdown`: you answer [`plugin/shutdown`](#7-pluginshutdown-rma---plugin). Both SDKs accept `shutdown` for you. For `redelivery`, set `acceptsRedelivery: true` in the Node helper, or return `true` from `accepts_redelivery` in Rust.
+- `data` is this install's own folder. `shared_data` (feature word `plugin_setup`) is one folder for every install of the plugin on this computer, so a plugin installed for three projects can keep one server there. Several programs may use it at once: lock what must not be shared. It goes only with the last install.
 
 ### 2. `settings/changed` (RMA -> Plugin, notification)
 ```json
@@ -116,6 +120,69 @@ Each call is checked against the plugin's approved install record (and project s
 | `chats/prompt` | `agent_tools` | `{"chat": "<id>", "text": "..."}` | `{"queued": true}` |
 | `chats/stop` | `agent_tools` | `{"chat": "<id>"}` | `{"stopped": true}` |
 
+### 7. `plugin/shutdown` (RMA -> Plugin)
+Sent before your program is stopped, if its `initialize` answer accepts `shutdown`:
+```json
+{"jsonrpc":"2.0","id":21,"method":"plugin/shutdown","params":{"reason":"removed","grace_ms":60000,"delete_data":false}}
+```
+
+| `reason` | When | `grace_ms` |
+|---|---|---|
+| `exit` | RMA is exiting. All plugins share this time. | 5,000 |
+| `disabled` | The user turned the plugin off. | 15,000 |
+| `updated` | Another version, or a restart, replaces this program. | 15,000 |
+| `removed` | The user removed the plugin. | 60,000 |
+
+- Answer `{}` once you are done. RMA then closes stdin, and kills the program if it is still there when `grace_ms` is over, exit included.
+- `delete_data` is true only with `removed`, when the user chose to delete what the plugin kept. RMA deletes `data` itself, and `shared_data` with the last install. Stop whatever has files open there, and delete what you keep elsewhere.
+- A plugin with `contributes.start` that is not running is started to be told of `disabled` and `removed`, since what it started may still run.
+- A crash or a power cut sends nothing, so keep what matters on disk as you go.
+- Handlers: `onShutdown` in the Node helper, `on_shutdown` in Rust. Without one, the SDK answers `{}`. In Rust it waits for the request being handled.
+
+## Setup: Status and Actions
+
+A plugin that has to be set up, or that looks after something, can say how it is going and offer buttons on its settings page (feature word `plugin_setup`):
+
+```json
+"requires": ["plugin_setup"],
+"contributes": {
+  "start": "boot",
+  "actions": [
+    { "id": "install", "label": "Install", "show_when": { "key": "server", "in": ["local"] } },
+    { "id": "wipe", "label": "Delete memory", "confirm": "Delete it all? This can't be undone.", "danger": true }
+  ]
+}
+```
+
+- `"start": "boot"` starts the program about 5 seconds after RMA, and again when the user saves its settings. The plugin must be on and have its required settings.
+- [Manifest rules](manifest-reference.md#contributesstart-and-contributesactions-process-only) for both, and for [`show_when`](manifest-reference.md#show_when).
+
+### `status` (Plugin -> RMA, notification)
+```json
+{"jsonrpc":"2.0","method":"status","params":{
+  "state":"working","title":"Installing","detail":"Python packages","progress":0.4,
+  "link":{"url":"https://example.com/device","label":"Sign in","code":"ABCD"},
+  "actions":["cancel"]
+}}
+```
+- `state` (`needs_setup`, `working`, `ready`, `error` or `off`) and `title` are required. `title` is cut at 80 characters, `detail` at 300. `progress` is 0 to 1. `link.url` must be https, and `link.code` is a code to type there.
+- `actions` are ids from `contributes.actions` that belong to this moment. They show beside the status, whatever their `show_when` says.
+- Each one replaces the last. RMA takes at most 4 a second and keeps the newest. It is forgotten when the program stops, and asking for it never starts the program: send one as you start.
+- `ctx.status({...})` in the Node helper; `host.status(&status)` in a Rust handler, and `send_status(&status)` from any thread.
+
+### `action/run` (RMA -> Plugin, 60s)
+```json
+{"jsonrpc":"2.0","id":22,"method":"action/run","params":{"id":"install"}}
+```
+Sent when the user pressed the button, and confirmed it if it has a `confirm`. Answer `{}` or `{"message":"a line for the user"}`. An error's message is shown as the reason it failed. Long work answers at once, goes on in the background, and tells the rest through `status`. The program is started if it is not running.
+
+Handlers: `actions: { install: (ctx) => ... }` in the Node helper, where an action waits for no tool, and `on_action` in Rust, where it waits for the request being handled.
+
+Try it without RMA, with values for the settings that have no default:
+```sh
+node cli/rma-sdk.mjs smoke-process ./my-plugin --action install --settings '{"server":"local"}'
+```
+
 ## Turn Hooks
 
 `chat/turn_start` and `chat/turn_end` are the two requests a turn hook adds to the wire protocol above.
@@ -126,7 +193,7 @@ A `process` plugin can hear of a chat's turns, in every App:
 "contributes": { "hooks": ["turn_start", "turn_end"] }
 ```
 
-- Besides `turn_start` and `turn_end` there are the [tool hooks](#tool-hooks). Each name is listed once. `wasm`, `js` and `content` plugins are refused.
+- Besides `turn_start` and `turn_end` there are the [turn kinds](#turn-kinds), the [chat hooks](#chat-hooks) and the [tool hooks](#tool-hooks). Each name is listed once. `wasm` and `js` plugins can declare hooks too, with the feature words `wasm_hooks` and `js_hooks`. `content` plugins are refused.
 - A plugin that declares a hook needs an `entry`, and declaring one implies `read_chats`: the install review says it reads chats. An update that adds a hook is called out like a new power.
 - Add `"requires": ["turn_hooks"]` so a catalog can say the plugin [needs a newer RMA](manifest-reference.md#requires).
 - An RMA without turn hooks refuses the plugin at review with `contributes.hooks is not something this OpenRemote knows`.
@@ -136,10 +203,11 @@ Sent before a message that opens a turn goes to the App:
 ```json
 {"jsonrpc":"2.0","id":20,"method":"chat/turn_start","params":{
   "chat":{"id":"uuid","workspace":"/repo","harness":"claude","model":null},
-  "turn":3,"text":"what the user wrote","origin":null
+  "turn":3,"text":"what the user wrote","origin":null,
+  "kind":"message","can_add_context":true
 }}
 ```
-`origin` is set when another agent sent the message: `{"kind":"agent","chat":"<id>","title":"..."}`, plus `report` or `note` set to `true` for a worker's report to its lead. `chat.harness` is the App's id.
+`kind` is `message` unless you also declare a [turn kind](#turn-kinds). `can_add_context` is false when this App cannot take context with this input: what you answer is dropped, so skip the work of finding it. An older RMA sends neither field. `origin` is set when another agent sent the message: `{"kind":"agent","chat":"<id>","title":"..."}`, plus `report` or `note` set to `true` for a worker's report to its lead. `chat.harness` is the App's id.
 
 Reply with text to add, or `{}`:
 ```json
@@ -148,31 +216,119 @@ Reply with text to add, or `{}`:
 - RMA appends it to the message the App receives, inside `<rma-plugin-context plugin="name">`. It is never stored or shown in the chat.
 - All plugins together get **8 seconds**, including the time to start a program that is not running. A late or failed reply is dropped and the message goes without it. A program that was still starting carries on, ready for the next turn.
 - Each plugin gets at most **4,000 characters**, all plugins together 8,000 (4,000 for Apps that take the prompt on the command line).
-- Not sent for `/` commands, empty text, or a message folded into a running turn.
+- Not sent for empty text. A `/` command, a message sent into a running turn and an answer to a question are sent only to a plugin that declares that [turn kind](#turn-kinds).
 - Interrupting or stopping while hooks run sends nothing. A chat's messages keep their order, so the next one waits.
 
-### `chat/turn_end` (RMA -> Plugin, 60s, reply ignored)
+### `chat/turn_end` (RMA -> Plugin, 60s)
 Sent after a turn closes, without holding anything up:
 ```json
 {"jsonrpc":"2.0","id":21,"method":"chat/turn_end","params":{
   "chat":{"id":"uuid","workspace":"/repo","harness":"claude","model":null},
   "turn":3,"outcome":"completed","origin":null,
-  "user":"what the user wrote","assistant":"what the agent replied"
+  "user":"what the user wrote","assistant":"what the agent replied",
+  "event":{"id":"uuid","at":1766500000000,"attempt":1}
 }}
 ```
-`outcome` is `completed`, `interrupted` or `failed`. `user` and `assistant` are the stored transcript, so RMA's own notes and other plugins' context are not in them; each side is cut at 100,000 characters (as is `text` above). `origin` is `null` when the user wrote the message; when another agent sent it, it is the same object as in `turn_start`, so do not record `user` as the user's words then. Turns that start with `/`, or where nothing was said, are not sent. Answer `{}`.
+`event.id` names this one turn end, the same each time it is sent; `at` is when the turn closed, in milliseconds since 1970, which can be long before it arrives; `attempt` counts from 1. An older RMA sends no `event`. `turn` is not unique: a chat that is rewound uses its numbers again. `outcome` is `completed`, `interrupted` or `failed`. `user` and `assistant` are the stored transcript, so RMA's own notes and other plugins' context are not in them; each side is cut at 100,000 characters (as is `text` above). `origin` is `null` when the user wrote the message; when another agent sent it, it is the same object as in `turn_start`, so do not record `user` as the user's words then. `user` is empty for a turn the App began by itself, such as when a background command finished. Turns a `/` command opened are sent only to a plugin that declares `turn_command`, and turns where nothing was said are never sent.
+
+Answer `{}` once you have stored what you need: that answer is what tells RMA not to send it again. See [Delivery](#delivery).
+
+### Turn kinds
+Three more names (feature word `turn_kinds`). They are not requests of their own: each adds a kind of input to `chat/turn_start`, `chat/turn_end` or both, whichever you declare beside it. One of those two must be there.
+
+| Hook | `kind` | What it adds |
+|---|---|---|
+| `turn_command` | `command` | A slash command that carries words for the agent: a skill, a custom command, a built-in such as `/review`. One that only drives the App (`/clear`, `/compact`, `/model`) is never told. |
+| `turn_steer` | `steer` | A message sent into a turn that is running. |
+| `turn_answer` | `answer` | An answer to a question the agent asked, or a yes or no to its plan. A skipped question and a tool's approval are never told. |
+
+`chat/turn_start` gets one more field for two of them:
+```json
+{"kind":"command","text":"/review the diff","can_add_context":true,
+ "command":{"name":"review","args":"the diff"}}
+
+{"kind":"answer","text":"Which db?\nPostgres","can_add_context":true,
+ "question":{"tool":"AskUserQuestion","items":[{"question":"Which db?","answers":["Postgres"]}]}}
+```
+- An answer the App marks as secret has `"answers":[]` and `"secret":true`, and is not in `text`.
+- A steered message waits 2 seconds at most, and an answer does not wait at all. Context that comes later goes with the turn's next tool result, or is dropped when there is none.
+- A message sent just as a turn ends opens the next turn instead. It may then be told twice, as `steer` and as `message`.
+
+`chat/turn_end` gets `kind` (`message` or `command`: what opened the turn) and `parts`, what went to the agent in order:
+```json
+{"kind":"message","parts":[
+  {"kind":"message","text":"set up the database","origin":null},
+  {"kind":"answer","question":"Which db?","text":"Postgres","origin":null},
+  {"kind":"steer","text":"use port 5433","origin":null}
+]}
+```
+Together the parts are cut at 100,000 characters. `user` and `assistant` stay as they are, so answers are in `parts` alone. A secret answer has `"text":""` and `"secret":true`.
+
+Try one without RMA with `--kind command`, `--kind steer` or `--kind answer` beside `--turn-start` or `--turn-end`.
 
 ### Where hooks do not run
-Hooks run on the machine that runs the chat, only for plugins that apply to that chat. They are not sent for chats driven in an App's own terminal, for replies to an agent's questions, or at the Direct integration level.
+Hooks run on the machine that runs the chat, only for plugins that apply to that chat. Nothing is sent at the Direct integration level, except [`chat/deleted`](#chat-hooks).
+
+### Chats in an App's own terminal
+With `"terminal_chats": true` at the top of `openremote.json`, `chat/turn_start`, `chat/turn_end` and your tools can also reach chats the user has in an App's own terminal. They reach none until the user turns that on for your plugin, and an update never turns it on. No feature word: an older RMA only stays silent about those chats.
+- `chat` then holds `"terminal":true`, and `chat.id` starts with `native-` and is no UUID. Take ids as plain text.
+- What arrives depends on the App. Grok cannot take context with a prompt there, so `can_add_context` is false.
+- Such a chat sends no tool hooks, no `chat/deleted` and no `chat/rewound`.
 
 ### Slow work and `turn_end`
-The `rma-plugin-sdk` serve loop is **single threaded**: it does not read the next line until the current handler returns. A `turn_end` that takes 20 seconds to save somewhere also delays the next `turn_start` past its 8 seconds, so that message goes without context, and tool calls wait behind it too. Put slow work on your own thread and return at once, as [`examples/11-process-turn-memory`](../examples/11-process-turn-memory) does. A handler written directly against the wire has the same property if it reads and handles one line at a time.
+The `rma-plugin-sdk` serve loop is **single threaded**: it does not read the next line until the current handler returns. A `turn_end` that takes 20 seconds to save somewhere also delays the next `turn_start` past its 8 seconds, so that message goes without context, and tool calls wait behind it too. Note the turn on disk, return, and do the slow part on your own thread: returning before it is on disk loses the turn if the program stops. [`examples/11-process-turn-memory`](../examples/11-process-turn-memory) only writes a small file, so it does that before it returns. A handler written directly against the wire has the same property if it reads and handles one line at a time.
 
-In the Node helper, hooks wait for no tool, `ui/request` or other hook, so they may overlap all of these. They do wait for `onInitialize` and `onSettingsChanged`, so return from those two quickly and start slow work without awaiting it. Tools and ui requests run one at a time, each after the settings that came before it. Settings can change while one runs. Code that blocks the event loop, such as `execFileSync`, still holds up everything.
+In the Node helper, hooks, actions and `plugin/shutdown` wait for no tool, `ui/request` or other hook, so they may overlap all of these. They do wait for `onInitialize` and `onSettingsChanged`, so return from those two quickly and start slow work without awaiting it. Tools and ui requests run one at a time, each after the settings that came before it. Settings can change while one runs. Code that blocks the event loop, such as `execFileSync`, still holds up everything.
 
 Try both hooks without RMA:
 ```sh
 node cli/rma-sdk.mjs smoke-process ./my-plugin --turn-start "what did we decide?" --turn-end "We chose SQLite."
+```
+
+## Chat Hooks
+
+What to forget (feature word `chat_deleted` for both):
+
+```json
+"requires": ["turn_hooks", "chat_deleted"],
+"contributes": { "hooks": ["turn_end", "chat_deleted", "chat_rewound"] }
+```
+
+### `chat/deleted` (RMA -> Plugin, 60s)
+The user deleted a chat your plugin had heard of:
+```json
+{"jsonrpc":"2.0","id":24,"method":"chat/deleted","params":{
+  "chat":{"id":"uuid","workspace":"/repo","harness":"claude","model":null},
+  "deleted_at":1766500000000,
+  "event":{"id":"uuid","at":1766500000000,"attempt":1}
+}}
+```
+- Answer `{}` once it is done, or safely noted for later. An error, or no answer, has it sent again.
+- No `chat/turn_end` of that chat comes after it. Its `workspace` may be gone by now.
+- Only a real deletion sends it. Archiving a chat, moving it, or signing out does not. A private chat can only be archived, so it never sends one.
+
+### `chat/rewound` (RMA -> Plugin, 60s)
+The user took a chat back to before one of its turns. The same, with `"from_turn":3` in place of `deleted_at`: that turn and every later one are gone. The next turn takes the number, so drop what you kept for turns from `from_turn` on whose `event.at` is before this event's.
+
+Handlers: `onChatDeleted` and `onChatRewound` in the Node helper, `on_chat_deleted` and `on_chat_rewound` in Rust. A throw or an `Err` has it sent again. Without a handler the SDK answers `{}`, and RMA takes that as done.
+
+### Delivery
+`chat/turn_end`, `chat/deleted` and `chat/rewound` are written to disk before they are sent. They outlive a crash of your program or of RMA, and a plugin that is turned off for a while. The other hooks are asked once.
+
+| | Sent again | Given up after |
+|---|---|---|
+| `chat/deleted`, `chat/rewound` | Until answered with a result, at pauses that grow to an hour. Declaring the hook says a repeat does no harm. | 90 days |
+| `chat/turn_end` | If it never reached your program. Once it did, only if you accept [`redelivery`](#1-initialize-rma---plugin-20s-timeout). | 8 tries or 14 days |
+
+- One chat's events come in order. Different chats' may come side by side.
+- A repeat has the same `event.id` and the next `attempt`. There is no exactly-once: a program that stops between its work and its answer is asked again.
+- A turn cut off by a crash of RMA is sent as `interrupted` after the restart.
+- The errors `-32601` and `-32602` end a `chat/turn_end`.
+- At most 1,000 events wait for one plugin; the oldest go first. Removing the plugin drops them.
+
+Try both without RMA. Each is sent twice:
+```sh
+node cli/rma-sdk.mjs smoke-process ./my-plugin --turn-end "We chose SQLite." --chat-rewound 1 --chat-deleted
 ```
 
 ## Tool Hooks

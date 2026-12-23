@@ -1,8 +1,8 @@
 {
   "api": 1,
   "name": "turn-memory",
-  "version": "0.1.1",
-  "description": "Turn hooks: keeps short notes of each exchange on this computer and recalls related ones.",
+  "version": "0.2.0",
+  "description": "Turn hooks: keeps short notes of each exchange on this computer, recalls related ones, and forgets deleted chats and undone turns.",
   "runtime": "process",
   "entry": {
     "command": "bin/turn-memory",
@@ -15,8 +15,9 @@
     "linux": { "command": "bin/linux-x64/turn-memory", "args": [] }
   },
   "powers": ["run_programs", "read_chats"],
-  "requires": ["turn_hooks"],
+  "requires": ["turn_hooks", "chat_deleted"],
+  "terminal_chats": true,
   "contributes": {
-    "hooks": ["turn_start", "turn_end"]
+    "hooks": ["turn_start", "turn_end", "chat_deleted", "chat_rewound"]
   }
 }

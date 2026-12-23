@@ -10,7 +10,7 @@ RMA is designed so you can extend almost any layer without modifying the RMA app
    - Build a **JS Plugin** (`runtime: "js"`). Runs in a strict `sandbox="allow-scripts"` iframe with zero native binary distribution.
 3. **Do you want to give agents fast, deterministic tools (parsing, calculations, transforms, or public HTTP API calls) with zero OS trust risk?**
    - Build a **WASM Plugin** (`runtime: "wasm"`). Runs inside the daemon's sandboxed `wasmi` interpreter - works identically on Windows, macOS, and Linux from one `.wasm` file.
-4. **Do you need local filesystem access, subprocesses (`git`, `ssh`, `docker`, custom CLIs), stateful background jobs, context added to every message (turn hooks, such as memory), OR both agent tools AND a sidebar UI?**
+4. **Do you need local filesystem access, subprocesses (`git`, `ssh`, `docker`, custom CLIs), stateful background jobs, context added to every message (turn hooks, such as memory), something the user installs or starts with a button (status and actions), OR both agent tools AND a sidebar UI?**
    - Build a **Process Plugin** (`runtime: "process"`). Runs as a compiled binary inside your plugin folder over JSON-RPC 2.0 stdio, and can also attach sandboxed `sidebar` views and `composer_inputs` that talk to your program via `openremote.program.request(name, params)`.
 5. **Do you want to plug in a new coding agent CLI as a first-class RMA App?**
    - If the agent already speaks the Agent Client Protocol (ACP): drop an entry in `~/.openremote/acp-harnesses.json` (**ACP Harness** - zero code).

@@ -19,7 +19,48 @@
       },
       "then": {
         "required": ["entry"],
+        "properties": { "runtime": { "enum": ["process", "wasm", "js"] } }
+      }
+    },
+    {
+      "if": {
+        "required": ["contributes"],
+        "properties": {
+          "contributes": {
+            "anyOf": [
+              { "required": ["start"] },
+              { "required": ["actions"], "properties": { "actions": { "type": "array", "minItems": 1 } } }
+            ]
+          }
+        }
+      },
+      "then": {
+        "required": ["entry"],
         "properties": { "runtime": { "const": "process" } }
+      }
+    },
+    {
+      "if": { "required": ["hosts"] },
+      "then": {
+        "required": ["requires"],
+        "properties": {
+          "runtime": { "enum": ["wasm", "js"] },
+          "requires": { "contains": { "const": "network_hosts" } }
+        }
+      }
+    },
+    {
+      "if": { "required": ["terminal_chats"], "properties": { "terminal_chats": { "const": true } } },
+      "then": {
+        "required": ["contributes"],
+        "properties": {
+          "contributes": {
+            "anyOf": [
+              { "required": ["hooks"], "properties": { "hooks": { "minItems": 1 } } },
+              { "required": ["tools"], "properties": { "tools": { "minItems": 1 } } }
+            ]
+          }
+        }
       }
     }
   ],
@@ -48,7 +89,19 @@
       "type": "array",
       "items": { "type": "string" },
       "examples": [["turn_hooks"]],
-      "description": "Host features this plugin cannot run without. Known words: turn_hooks, tool_hooks, harness_icon. RMA refuses a plugin naming a word it does not know and says it needs a newer RMA. Absent means no requirement."
+      "description": "Host features this plugin cannot run without. Known words: turn_hooks, tool_hooks, harness_icon, chat_deleted, turn_kinds, plugin_setup, wasm_hooks, js_hooks, network_hosts. RMA refuses a plugin naming a word it does not know and says it needs a newer RMA. Absent means no requirement."
+    },
+    "hosts": {
+      "type": "array",
+      "maxItems": 16,
+      "uniqueItems": true,
+      "items": { "type": "string", "pattern": "^[Hh][Tt][Tt][Pp][Ss]?://[^*@?#\\\\\\s]+$" },
+      "examples": [["https://api.example.com/v1", "http://localhost:8888"]],
+      "description": "The addresses a 'wasm' or 'js' plugin's requests may go to, each with what is under it. Needs \"network_hosts\" in requires, as an older RMA ignores the list. localhost, 127.0.0.1 and [::1] name their port; any other private address is refused. An empty list leaves only what the user typed into a text setting."
+    },
+    "terminal_chats": {
+      "type": "boolean",
+      "description": "Ask that the plugin's hooks and tools also reach chats in an App's own terminal. Off until the user turns it on for this plugin."
     },
     "runtime": {
       "type": "string",
@@ -184,8 +237,37 @@
         "hooks": {
           "type": "array",
           "uniqueItems": true,
-          "items": { "type": "string", "enum": ["turn_start", "turn_end", "session_start", "tool_start", "tool_end"] },
-          "description": "Moments of a chat turn the plugin's program hears of (runtime 'process' only): 'turn_start' may add context to a message before the App gets it, 'turn_end' is told what was said, 'session_start' may add context as a conversation begins, 'tool_start' may stop a tool call, 'tool_end' reads what each tool gave the agent, and can replace it or add to it with text the chat does not show. Declaring one implies the read_chats power."
+          "items": {
+            "type": "string",
+            "enum": [
+              "turn_start", "turn_end", "session_start", "tool_start", "tool_end",
+              "chat_deleted", "chat_rewound", "turn_command", "turn_steer", "turn_answer"
+            ]
+          },
+          "if": { "contains": { "enum": ["turn_command", "turn_steer", "turn_answer"] } },
+          "then": { "contains": { "enum": ["turn_start", "turn_end"] } },
+          "description": "Moments of a chat the plugin hears of (runtime 'process'; 'wasm' and 'js' with wasm_hooks or js_hooks in requires): 'turn_start' may add context to a message before the App gets it, 'turn_end' is told what was said, 'session_start' may add context as a conversation begins, 'tool_start' may stop a tool call, 'tool_end' reads what each tool gave the agent, and can replace it or add to it with text the chat does not show, 'chat_deleted' and 'chat_rewound' tell what to forget. 'turn_command', 'turn_steer' and 'turn_answer' add slash commands, messages sent while the agent works and answers to its questions to turn_start and turn_end, so one of those two goes beside them. Declaring one implies the read_chats power."
+        },
+        "start": {
+          "const": "boot",
+          "description": "Start the program with RMA, and again when the user saves its settings, instead of at its first use (runtime 'process' only)."
+        },
+        "actions": {
+          "type": "array",
+          "maxItems": 8,
+          "description": "Buttons on the plugin's settings page that its program answers (runtime 'process' only).",
+          "items": {
+            "type": "object",
+            "required": ["id", "label"],
+            "properties": {
+              "id": { "type": "string", "pattern": "^[a-z][a-z0-9_]{0,47}$" },
+              "label": { "type": "string", "minLength": 1, "maxLength": 40 },
+              "help": { "type": "string", "maxLength": 300 },
+              "confirm": { "type": "string", "maxLength": 300, "description": "What the user is asked before it runs." },
+              "danger": { "type": "boolean", "description": "It destroys something." },
+              "show_when": { "$ref": "#/$defs/showWhen" }
+            }
+          }
         },
         "tools": {
           "type": "array",
@@ -270,7 +352,8 @@
               "max": { "type": "number" },
               "required": { "type": "boolean" },
               "sendTo": { "type": "string" },
-              "send_to": { "type": "string" }
+              "send_to": { "type": "string" },
+              "show_when": { "$ref": "#/$defs/showWhen" }
             }
           }
         }
@@ -278,6 +361,15 @@
     }
   },
   "$defs": {
+    "showWhen": {
+      "type": "object",
+      "required": ["key", "in"],
+      "description": "Shown only while the setting 'key', an enum or boolean with no show_when of its own, has one of these values. Its default counts until the user picks.",
+      "properties": {
+        "key": { "type": "string" },
+        "in": { "type": "array", "minItems": 1, "items": { "type": ["string", "boolean"] } }
+      }
+    },
     "platformCommand": {
       "type": "object",
       "required": ["command"],

@@ -12,6 +12,7 @@ export const TEMPLATES = [
   'process-tools',
   'process-fullstack',
   'process-hooks',
+  'process-setup',
   'wasm-tools',
   'harness',
   'content',
@@ -541,6 +542,155 @@ fn main() {
 }
 `,
       'README.md': `# ${title}\n\nBuild the binary with \`./build.sh\`, check it with \`rma-sdk smoke-process . --turn-start "hello" --turn-end "hi"\`, then install this folder in RMA.\n`,
+    });
+  } else if (template === 'process-setup') {
+    writeFiles(outDir, {
+      'openremote.json': JSON.stringify(
+        {
+          api: 1,
+          name,
+          version: '0.1.0',
+          description: `${title} for RMA, set up from its settings page.`,
+          runtime: 'process',
+          entry: programEntry(name),
+          powers: ['run_programs'],
+          requires: ['plugin_setup'],
+          contributes: {
+            start: 'boot',
+            actions: [
+              { id: 'install', label: 'Install', show_when: { key: 'server', in: ['local'] } },
+              {
+                id: 'remove',
+                label: 'Remove',
+                confirm: 'Remove what was installed?',
+                danger: true,
+                show_when: { key: 'server', in: ['local'] },
+              },
+            ],
+            settings: [
+              {
+                key: 'server',
+                type: 'enum',
+                label: 'Server',
+                options: [
+                  { value: 'local', label: 'On this computer' },
+                  { value: 'existing', label: 'One I already run' },
+                ],
+                default: 'local',
+              },
+              {
+                key: 'address',
+                type: 'string',
+                label: 'Address',
+                placeholder: 'http://localhost:8888',
+                required: true,
+                show_when: { key: 'server', in: ['existing'] },
+              },
+            ],
+          },
+        },
+        null,
+        2,
+      ) + '\n',
+      'build.sh': nativeBuildScript('program', name),
+      'program/Cargo.toml': `[package]
+name = "${name}"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+serde_json = "1"
+`,
+      'program/src/main.rs': `use std::io::{self, BufRead, Write};
+use std::path::{Path, PathBuf};
+use std::{fs, thread, time::Duration};
+use serde_json::{Value, json};
+
+// One write a line, so the lines of two threads never mix.
+fn send(message: Value) {
+    let mut out = io::stdout().lock();
+    let _ = out.write_all(format!("{message}\\n").as_bytes());
+    let _ = out.flush();
+}
+
+fn status(params: Value) {
+    send(json!({ "jsonrpc": "2.0", "method": "status", "params": params }));
+}
+
+// Replace the steps with your own work. RMA takes at most 4 statuses a second.
+fn install(done: &Path) {
+    for step in 0..4 {
+        status(json!({ "state": "working", "title": "Installing", "progress": f64::from(step) / 4.0 }));
+        thread::sleep(Duration::from_millis(500));
+    }
+    match fs::write(done, "") {
+        Ok(()) => status(json!({ "state": "ready", "title": "Installed" })),
+        Err(e) => status(json!({ "state": "error", "title": "Could not install", "detail": e.to_string() })),
+    }
+}
+
+fn report(settings: &Value, done: &Path) {
+    if settings["server"] == "existing" {
+        status(json!({ "state": "ready", "title": "Using your server", "detail": settings["address"] }));
+    } else if done.exists() {
+        status(json!({ "state": "ready", "title": "Installed" }));
+    } else {
+        status(json!({ "state": "needs_setup", "title": "Not installed", "actions": ["install"] }));
+    }
+}
+
+fn main() {
+    let mut done = PathBuf::new();
+    let mut job: Option<thread::JoinHandle<()>> = None;
+
+    for line in io::stdin().lock().lines() {
+        let Ok(line) = line else { break };
+        let Ok(msg) = serde_json::from_str::<Value>(line.trim()) else { continue };
+        let Some(method) = msg["method"].as_str() else { continue };
+        let params = &msg["params"];
+        let busy = job.as_ref().is_some_and(|job| !job.is_finished());
+
+        if method == "settings/changed" && !busy {
+            report(&params["settings"], &done);
+        }
+        let Some(id) = msg.get("id") else { continue };
+
+        let result = match (method, params["id"].as_str()) {
+            ("initialize", _) => {
+                let data = params["plugin"]["data"].as_str().unwrap_or_default();
+                done = Path::new(data).join("installed");
+                report(&params["settings"], &done);
+                Ok(json!({ "protocol": 1, "accepts": ["shutdown"] }))
+            }
+            // An action answers at once. Its thread tells the rest by status.
+            ("action/run", Some(_)) if busy => Ok(json!({ "message": "Still installing." })),
+            ("action/run", Some("install")) => {
+                let done = done.clone();
+                job = Some(thread::spawn(move || install(&done)));
+                Ok(json!({}))
+            }
+            ("action/run", Some("remove")) => {
+                let _ = fs::remove_file(&done);
+                status(json!({ "state": "needs_setup", "title": "Not installed", "actions": ["install"] }));
+                Ok(json!({ "message": "Removed." }))
+            }
+            // Stop what you started and save what matters, then answer.
+            ("plugin/shutdown", _) => {
+                if let Some(job) = job.take() {
+                    let _ = job.join();
+                }
+                Ok(json!({}))
+            }
+            _ => Err(json!({ "code": -32601, "message": format!("unknown method {method}") })),
+        };
+        send(match result {
+            Ok(result) => json!({ "jsonrpc": "2.0", "id": id, "result": result }),
+            Err(error) => json!({ "jsonrpc": "2.0", "id": id, "error": error }),
+        });
+    }
+}
+`,
+      'README.md': `# ${title}\n\nBuild the binary with \`./build.sh\`, check it with \`rma-sdk smoke-process . --action install\`, then install this folder in RMA. Its settings page shows the status and the buttons.\n`,
     });
   } else if (template === 'wasm-tools') {
     writeFiles(outDir, {

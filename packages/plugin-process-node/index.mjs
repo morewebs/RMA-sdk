@@ -26,6 +26,7 @@ export function startProcessPlugin(options = {}) {
   const output = options.output ?? process.stdout;
   const tools = options.tools ?? {};
   const uiRequests = options.uiRequests ?? {};
+  const actions = options.actions ?? {};
 
   let initParams = null;
   let currentSettings = {};
@@ -58,6 +59,9 @@ export function startProcessPlugin(options = {}) {
         method: 'log',
         params: { level: String(level || 'info'), message: String(message ?? '') },
       });
+    },
+    status(status) {
+      writeLine({ jsonrpc: '2.0', method: 'status', params: status });
     },
     callHost,
     chats: {
@@ -106,7 +110,31 @@ export function startProcessPlugin(options = {}) {
         if (options.onInitialize) {
           await options.onInitialize(params, context);
         }
-        writeLine({ jsonrpc: '2.0', id, result: { protocol: 1 } });
+        const accepts = ['shutdown', ...(options.acceptsRedelivery ? ['redelivery'] : [])];
+        writeLine({ jsonrpc: '2.0', id, result: { protocol: 1, accepts } });
+        return;
+      }
+
+      if (method === 'plugin/shutdown') {
+        await options.onShutdown?.(params, context);
+        writeLine({ jsonrpc: '2.0', id, result: {} });
+        return;
+      }
+
+      if (method === 'action/run') {
+        const name = String(params.id ?? '');
+        const handler = Object.hasOwn(actions, name) ? actions[name] : null;
+        if (!handler) {
+          writeLine({
+            jsonrpc: '2.0',
+            id,
+            error: { code: -32601, message: `Unknown action: ${name}` },
+          });
+          return;
+        }
+        const out = await handler(context);
+        const message = typeof out === 'string' ? out : out?.message;
+        writeLine({ jsonrpc: '2.0', id, result: message ? { message } : {} });
         return;
       }
 
@@ -160,8 +188,14 @@ export function startProcessPlugin(options = {}) {
         return;
       }
 
-      if (method === 'chat/turn_end') {
-        await options.onTurnEnd?.(params, context);
+      // An error, a handler's throw included, is what has RMA send these again.
+      if (method === 'chat/turn_end' || method === 'chat/deleted' || method === 'chat/rewound') {
+        const handler = {
+          'chat/turn_end': options.onTurnEnd,
+          'chat/deleted': options.onChatDeleted,
+          'chat/rewound': options.onChatRewound,
+        }[method];
+        await handler?.(params, context);
         writeLine({ jsonrpc: '2.0', id, result: {} });
         return;
       }
@@ -184,8 +218,9 @@ export function startProcessPlugin(options = {}) {
 
   const rl = createInterface({ input, crlfDelay: Infinity });
   // `initialize` and settings go in order. Tools and ui requests take turns on
-  // `work`, each after the settings that came before it. Hooks wait only for
-  // `chain`: RMA drops a late answer, so a running tool must not hold one up.
+  // `work`, each after the settings that came before it. Hooks, actions and
+  // shutdown wait only for `chain`: a running tool must not hold up an answer
+  // RMA would drop as late, or the press of a Cancel button.
   let chain = Promise.resolve();
   let work = Promise.resolve();
   const hooks = new Set();
@@ -222,7 +257,7 @@ export function startProcessPlugin(options = {}) {
         chain = chain
           .then(() => {
             const handled = handleMessage(parsed);
-            if (!String(parsed.method).startsWith('chat/')) return handled;
+            if (!/^(chat|action|plugin)\//.test(parsed.method)) return handled;
             // Not awaited: a slow hook must not hold up the next message.
             hooks.add(handled);
             handled.finally(() => hooks.delete(handled)).catch(() => {});

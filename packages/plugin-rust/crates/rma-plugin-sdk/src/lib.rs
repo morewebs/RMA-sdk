@@ -1,11 +1,13 @@
 //! Zero-async, lightweight JSON-RPC 2.0 stdio SDK for RMA process plugins.
 //!
 //! Speaks protocol version 1 over newline-delimited JSON on stdin/stdout:
-//! - Handles `initialize`, `settings/changed`, `tools/call`, `ui/request`, and
-//!   the hooks `chat/turn_start`, `chat/turn_end`, `chat/session_start`,
-//!   `chat/tool_start` and `chat/tool_end`.
-//! - Supports `log` notifications and bidirectional `chats/*` host callbacks
-//!   (`chats/list`, `chats/read`, `chats/start`, `chats/prompt`, `chats/stop`).
+//! - Handles `initialize`, `settings/changed`, `tools/call`, `ui/request`,
+//!   `action/run`, `plugin/shutdown`, and the hooks `chat/turn_start`,
+//!   `chat/turn_end`, `chat/session_start`, `chat/tool_start`, `chat/tool_end`,
+//!   `chat/deleted` and `chat/rewound`.
+//! - Supports `log` and `status` notifications and bidirectional `chats/*` host
+//!   callbacks (`chats/list`, `chats/read`, `chats/start`, `chats/prompt`,
+//!   `chats/stop`).
 //! - Exits cleanly when stdin closes (RMA's daemon shutdown signal).
 //!
 //! The serve loop is single threaded: one request is handled at a time, and the
@@ -14,6 +16,10 @@
 //! [`PluginHandler::on_turn_start`] (RMA waits 8 seconds for it) as well as any
 //! tool call. Hand slow work to a thread of your own and return. The tool hooks
 //! are the most sensitive to this: the agent waits for each, 6 seconds at most.
+//! A thread tells how it is going with [`send_status`].
+//!
+//! The answer to `chat/turn_end`, `chat/deleted` or `chat/rewound` tells RMA not
+//! to send it again. Before handing one to a thread, note it on disk.
 //!
 //! For the same reason `call/cancelled` cannot stop a call that is running: the
 //! handler is not told, and RMA drops the late answer, so keep a tool's work
@@ -25,6 +31,7 @@
 use std::collections::VecDeque;
 use std::io::{self, BufRead, Write};
 
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{json, Map, Value};
 
@@ -37,7 +44,12 @@ pub struct PluginMeta {
     #[serde(default)]
     pub version: Option<String>,
     pub root: String,
+    /// This install's own folder.
     pub data: String,
+    /// One folder for every install of the plugin on this computer. Several
+    /// programs may use it at once. None from an RMA without `plugin_setup`.
+    #[serde(default)]
+    pub shared_data: Option<String>,
     pub scope: String,
 }
 
@@ -55,6 +67,7 @@ pub struct InitializeParams {
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct ChatContext {
+    /// Plain text, not always a UUID: a terminal chat's begins with `native-`.
     pub id: String,
     #[serde(default)]
     pub workspace: Option<String>,
@@ -62,6 +75,9 @@ pub struct ChatContext {
     pub harness: Option<String>,
     #[serde(default)]
     pub model: Option<String>,
+    /// A chat in an App's own terminal (`"terminal_chats": true`).
+    #[serde(default)]
+    pub terminal: bool,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -91,6 +107,47 @@ pub struct Origin {
     pub note: bool,
 }
 
+/// What a piece of input is. All but `Message` come only to a plugin whose
+/// `contributes.hooks` names `turn_command`, `turn_steer` or `turn_answer`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TurnKind {
+    #[default]
+    Message,
+    /// A slash command that carries words for the agent.
+    Command,
+    /// A message sent into a turn that is running.
+    Steer,
+    /// An answer to a question the agent asked.
+    Answer,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct SlashCommand {
+    /// Without its slash.
+    pub name: String,
+    #[serde(default)]
+    pub args: String,
+}
+
+/// The question an answer belongs to.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct Question {
+    pub tool: String,
+    #[serde(default)]
+    pub items: Vec<QuestionItem>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct QuestionItem {
+    pub question: String,
+    /// Empty for a secret answer.
+    #[serde(default)]
+    pub answers: Vec<String>,
+    #[serde(default)]
+    pub secret: bool,
+}
+
 /// `chat/turn_start`: a message about to go to the chat's App.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct TurnStart {
@@ -99,6 +156,33 @@ pub struct TurnStart {
     pub text: String,
     #[serde(default)]
     pub origin: Option<Origin>,
+    #[serde(default)]
+    pub kind: TurnKind,
+    /// False when this App cannot take context with this input: what you
+    /// return is dropped, so skip the work of finding it.
+    #[serde(default = "yes")]
+    pub can_add_context: bool,
+    /// Set for `TurnKind::Command`.
+    #[serde(default)]
+    pub command: Option<SlashCommand>,
+    /// Set for `TurnKind::Answer`.
+    #[serde(default)]
+    pub question: Option<Question>,
+}
+
+fn yes() -> bool {
+    true
+}
+
+/// Names one `chat/turn_end`, `chat/deleted` or `chat/rewound`.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+pub struct EventRef {
+    /// The same each time the event is sent.
+    pub id: String,
+    /// When it happened, in milliseconds since 1970. It can arrive much later.
+    pub at: u64,
+    /// Counts from 1.
+    pub attempt: u32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -113,13 +197,138 @@ pub enum TurnOutcome {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct TurnEnd {
     pub chat: ChatContext,
+    /// Not unique: a chat that is rewound uses its numbers again.
     pub turn: u64,
     pub outcome: TurnOutcome,
     /// Set when another agent sent what `user` holds.
     #[serde(default)]
     pub origin: Option<Origin>,
+    /// Empty for a turn the App began by itself.
     pub user: String,
     pub assistant: String,
+    /// None from an RMA that sends each turn end once.
+    #[serde(default)]
+    pub event: Option<EventRef>,
+    /// What opened the turn: `Message` or `Command`.
+    #[serde(default)]
+    pub kind: TurnKind,
+    /// What went to the agent, in order. Empty unless the plugin declares
+    /// `turn_command`, `turn_steer` or `turn_answer`.
+    #[serde(default)]
+    pub parts: Vec<TurnPart>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct TurnPart {
+    pub kind: TurnKind,
+    /// Empty for a secret answer.
+    #[serde(default)]
+    pub text: String,
+    /// What an answer replies to.
+    #[serde(default)]
+    pub question: Option<String>,
+    #[serde(default)]
+    pub origin: Option<Origin>,
+    #[serde(default)]
+    pub secret: bool,
+}
+
+/// `chat/deleted`: the user deleted a chat.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct ChatDeleted {
+    /// Its `workspace` may be gone by now.
+    pub chat: ChatContext,
+    pub deleted_at: u64,
+    pub event: EventRef,
+}
+
+/// `chat/rewound`: the user took a chat back to before one of its turns.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct ChatRewound {
+    pub chat: ChatContext,
+    /// The first turn undone. The next turn takes its number, so drop what you
+    /// kept for turns from it on whose `event.at` is before this event's.
+    pub from_turn: u64,
+    pub event: EventRef,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ShutdownReason {
+    /// RMA is exiting.
+    Exit,
+    /// The user turned the plugin off.
+    Disabled,
+    /// Another version, or a restart, replaces this program.
+    Updated,
+    /// The user removed the plugin.
+    Removed,
+}
+
+/// `plugin/shutdown`: the program is about to be stopped.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct Shutdown {
+    pub reason: ShutdownReason,
+    /// How long the program has in all, its exit included.
+    pub grace_ms: u64,
+    /// The user chose to delete what the plugin kept. RMA deletes the `data`
+    /// folder itself, and `shared_data` with the last install.
+    #[serde(default)]
+    pub delete_data: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StatusState {
+    NeedsSetup,
+    Working,
+    Ready,
+    Error,
+    Off,
+}
+
+/// What the plugin's settings page and its row under Plugins show. Each one
+/// replaces the last.
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+pub struct Status {
+    pub state: StatusState,
+    /// Cut at 80 characters.
+    pub title: String,
+    /// Cut at 300 characters.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+    /// 0 to 1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub progress: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link: Option<StatusLink>,
+    /// Ids from `contributes.actions` that belong to this moment.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub actions: Vec<String>,
+}
+
+impl Status {
+    pub fn new(state: StatusState, title: impl Into<String>) -> Self {
+        Self {
+            state,
+            title: title.into(),
+            detail: None,
+            progress: None,
+            link: None,
+            actions: Vec::new(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+pub struct StatusLink {
+    /// Must be https.
+    pub url: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    /// A code to type there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code: Option<String>,
 }
 
 /// `chat/session_start`: a conversation the plugin has not been told of.
@@ -284,6 +493,12 @@ impl<'a, R: BufRead, W: Write> Host<'a, R, W> {
         )
     }
 
+    /// Show how the plugin is doing. From a thread of your own, or a handler
+    /// with no `Host`, use [`send_status`].
+    pub fn status(&mut self, status: &Status) -> io::Result<()> {
+        write_status(self.writer, status)
+    }
+
     /// Invoke a host method on the RMA daemon (e.g. `chats/list`, `chats/start`).
     pub fn call(&mut self, method: &str, params: Value) -> Result<Value, RpcError> {
         let req_id = format!("plugin-{}", *self.next_id);
@@ -388,6 +603,28 @@ pub trait PluginHandler {
 
     fn on_settings_changed(&mut self, _settings: &Map<String, Value>) {}
 
+    /// Return true if you tell a repeated [`TurnEnd`] by its `event.id`. RMA
+    /// then sends a turn end again when your program stopped before answering.
+    fn accepts_redelivery(&self) -> bool {
+        false
+    }
+
+    /// The program is about to be stopped. RMA closes stdin once this returns.
+    /// A crash or a power cut calls nothing, so keep what matters on disk.
+    fn on_shutdown(&mut self, _shutdown: Shutdown) -> Result<(), RpcError> {
+        Ok(())
+    }
+
+    /// The user pressed one of `contributes.actions`. The returned line is shown
+    /// to them, and so is an error. Return at once and do long work on a thread.
+    fn on_action<R: BufRead, W: Write>(
+        &mut self,
+        id: &str,
+        _host: &mut Host<'_, R, W>,
+    ) -> Result<Option<String>, RpcError> {
+        Err(RpcError::method_not_found(format!("unknown action '{id}'")))
+    }
+
     fn on_tool_call<R: BufRead, W: Write>(
         &mut self,
         call: ToolCall,
@@ -420,8 +657,9 @@ pub trait PluginHandler {
         Ok(None)
     }
 
-    /// Needs `"turn_end"` in `contributes.hooks`. RMA ignores the reply. See
-    /// the crate docs before doing anything slow here.
+    /// Needs `"turn_end"` in `contributes.hooks`. Return once you have stored
+    /// what you need: RMA then does not send it again. See the crate docs before
+    /// doing anything slow here.
     fn on_turn_end<R: BufRead, W: Write>(
         &mut self,
         _turn: TurnEnd,
@@ -458,22 +696,72 @@ pub trait PluginHandler {
     ) -> Result<ToolEndReply, RpcError> {
         Ok(ToolEndReply::default())
     }
+
+    /// Needs `"chat_deleted"` in `contributes.hooks`. An error, or no answer in
+    /// 60 seconds, has it sent again, so doing it twice must do no harm.
+    fn on_chat_deleted<R: BufRead, W: Write>(
+        &mut self,
+        _deleted: ChatDeleted,
+        _host: &mut Host<'_, R, W>,
+    ) -> Result<(), RpcError> {
+        Ok(())
+    }
+
+    /// Needs `"chat_rewound"` in `contributes.hooks`. Repeated like
+    /// [`PluginHandler::on_chat_deleted`].
+    fn on_chat_rewound<R: BufRead, W: Write>(
+        &mut self,
+        _rewound: ChatRewound,
+        _host: &mut Host<'_, R, W>,
+    ) -> Result<(), RpcError> {
+        Ok(())
+    }
 }
 
+/// One write for the whole line, so lines from several threads never mix.
 fn write_json_line<W: Write>(writer: &mut W, value: &Value) -> io::Result<()> {
-    serde_json::to_writer(&mut *writer, value)
-        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
-    writer.write_all(b"\n")?;
+    writer.write_all(format!("{value}\n").as_bytes())?;
     writer.flush()
+}
+
+fn write_status<W: Write>(writer: &mut W, status: &Status) -> io::Result<()> {
+    write_json_line(
+        writer,
+        &json!({ "jsonrpc": "2.0", "method": "status", "params": status }),
+    )
+}
+
+/// Show how the plugin is doing, from any thread of a program that runs
+/// [`serve_stdio`]. RMA takes at most 4 a second and keeps the newest.
+pub fn send_status(status: &Status) -> io::Result<()> {
+    write_status(&mut io::stdout(), status)
 }
 
 /// Serve a [`PluginHandler`] over stdin/stdout until stdin closes.
 pub fn serve_stdio<H: PluginHandler>(handler: &mut H) -> io::Result<()> {
-    let stdin = io::stdin();
-    let stdout = io::stdout();
-    let mut reader = io::BufReader::new(stdin.lock());
-    let mut writer = stdout.lock();
-    serve_io(handler, &mut reader, &mut writer)
+    let mut reader = io::BufReader::new(io::stdin().lock());
+    // Not locked here: `send_status` writes from other threads.
+    serve_io(handler, &mut reader, &mut io::stdout())
+}
+
+#[derive(Deserialize)]
+struct ActionRun {
+    id: String,
+}
+
+/// Read a request's params and answer it.
+fn answer<T: DeserializeOwned>(
+    params: Value,
+    handle: impl FnOnce(T) -> Result<Value, RpcError>,
+) -> Result<Value, RpcError> {
+    let params =
+        serde_json::from_value(params).map_err(|e| RpcError::invalid_params(e.to_string()))?;
+    handle(params)
+}
+
+/// `{key: text}`, or `{}` for nothing to say.
+fn said(key: &str, text: Option<String>) -> Value {
+    text.map_or_else(|| json!({}), |text| json!({ key: text }))
 }
 
 /// Serve a [`PluginHandler`] over arbitrary `BufRead`/`Write` streams (great for tests).
@@ -522,136 +810,58 @@ pub fn serve_io<H: PluginHandler, R: BufRead, W: Write>(
             continue;
         };
 
-        let response = match method {
-            "initialize" => match serde_json::from_value::<InitializeParams>(params) {
-                Ok(init) => match handler.on_initialize(&init) {
-                    Ok(()) => {
-                        json!({ "jsonrpc": "2.0", "id": id, "result": { "protocol": PROTOCOL_VERSION } })
-                    }
-                    Err(e) => error_reply(&id, e),
-                },
-                Err(e) => error_reply(&id, RpcError::invalid_params(e.to_string())),
-            },
-            "tools/call" => match serde_json::from_value::<ToolCall>(params) {
-                Ok(call) => {
-                    let mut host = Host {
-                        reader,
-                        writer,
-                        pending_inbound: &mut pending_inbound,
-                        next_id: &mut next_id,
-                    };
-                    match handler.on_tool_call(call, &mut host) {
-                        Ok(res) => json!({ "jsonrpc": "2.0", "id": id, "result": res }),
-                        Err(e) => error_reply(&id, e),
-                    }
+        let mut host = Host {
+            reader: &mut *reader,
+            writer: &mut *writer,
+            pending_inbound: &mut pending_inbound,
+            next_id: &mut next_id,
+        };
+        let host = &mut host;
+        let result = match method {
+            "initialize" => answer(params, |init: InitializeParams| {
+                handler.on_initialize(&init)?;
+                let mut accepts = vec!["shutdown"];
+                if handler.accepts_redelivery() {
+                    accepts.push("redelivery");
                 }
-                Err(e) => error_reply(&id, RpcError::invalid_params(e.to_string())),
-            },
-            "ui/request" => match serde_json::from_value::<UiRequest>(params) {
-                Ok(req) => {
-                    let mut host = Host {
-                        reader,
-                        writer,
-                        pending_inbound: &mut pending_inbound,
-                        next_id: &mut next_id,
-                    };
-                    match handler.on_ui_request(req, &mut host) {
-                        Ok(val) => json!({ "jsonrpc": "2.0", "id": id, "result": val }),
-                        Err(e) => error_reply(&id, e),
-                    }
-                }
-                Err(e) => error_reply(&id, RpcError::invalid_params(e.to_string())),
-            },
-            "chat/turn_start" => match serde_json::from_value::<TurnStart>(params) {
-                Ok(turn) => {
-                    let mut host = Host {
-                        reader,
-                        writer,
-                        pending_inbound: &mut pending_inbound,
-                        next_id: &mut next_id,
-                    };
-                    match handler.on_turn_start(turn, &mut host) {
-                        Ok(Some(context)) => {
-                            json!({ "jsonrpc": "2.0", "id": id, "result": { "context": context } })
-                        }
-                        Ok(None) => json!({ "jsonrpc": "2.0", "id": id, "result": {} }),
-                        Err(e) => error_reply(&id, e),
-                    }
-                }
-                Err(e) => error_reply(&id, RpcError::invalid_params(e.to_string())),
-            },
-            "chat/turn_end" => match serde_json::from_value::<TurnEnd>(params) {
-                Ok(turn) => {
-                    let mut host = Host {
-                        reader,
-                        writer,
-                        pending_inbound: &mut pending_inbound,
-                        next_id: &mut next_id,
-                    };
-                    match handler.on_turn_end(turn, &mut host) {
-                        Ok(()) => json!({ "jsonrpc": "2.0", "id": id, "result": {} }),
-                        Err(e) => error_reply(&id, e),
-                    }
-                }
-                Err(e) => error_reply(&id, RpcError::invalid_params(e.to_string())),
-            },
-            "chat/session_start" => match serde_json::from_value::<SessionStart>(params) {
-                Ok(said) => {
-                    let mut host = Host {
-                        reader,
-                        writer,
-                        pending_inbound: &mut pending_inbound,
-                        next_id: &mut next_id,
-                    };
-                    match handler.on_session_start(said, &mut host) {
-                        Ok(Some(context)) => {
-                            json!({ "jsonrpc": "2.0", "id": id, "result": { "context": context } })
-                        }
-                        Ok(None) => json!({ "jsonrpc": "2.0", "id": id, "result": {} }),
-                        Err(e) => error_reply(&id, e),
-                    }
-                }
-                Err(e) => error_reply(&id, RpcError::invalid_params(e.to_string())),
-            },
-            "chat/tool_start" => match serde_json::from_value::<ToolStart>(params) {
-                Ok(said) => {
-                    let mut host = Host {
-                        reader,
-                        writer,
-                        pending_inbound: &mut pending_inbound,
-                        next_id: &mut next_id,
-                    };
-                    match handler.on_tool_start(said, &mut host) {
-                        Ok(Some(why)) => {
-                            json!({ "jsonrpc": "2.0", "id": id, "result": { "deny": why } })
-                        }
-                        Ok(None) => json!({ "jsonrpc": "2.0", "id": id, "result": {} }),
-                        Err(e) => error_reply(&id, e),
-                    }
-                }
-                Err(e) => error_reply(&id, RpcError::invalid_params(e.to_string())),
-            },
-            "chat/tool_end" => match serde_json::from_value::<ToolEnd>(params) {
-                Ok(said) => {
-                    let mut host = Host {
-                        reader,
-                        writer,
-                        pending_inbound: &mut pending_inbound,
-                        next_id: &mut next_id,
-                    };
-                    match handler.on_tool_end(said, &mut host) {
-                        Ok(reply) => json!({ "jsonrpc": "2.0", "id": id, "result": reply }),
-                        Err(e) => error_reply(&id, e),
-                    }
-                }
-                Err(e) => error_reply(&id, RpcError::invalid_params(e.to_string())),
-            },
-            other => error_reply(
-                &id,
-                RpcError::method_not_found(format!("unknown method '{other}'")),
-            ),
+                Ok(json!({ "protocol": PROTOCOL_VERSION, "accepts": accepts }))
+            }),
+            "plugin/shutdown" => answer(params, |shutdown| {
+                handler.on_shutdown(shutdown).map(|()| json!({}))
+            }),
+            "action/run" => answer(params, |action: ActionRun| {
+                Ok(said("message", handler.on_action(&action.id, host)?))
+            }),
+            "tools/call" => answer(params, |call| Ok(json!(handler.on_tool_call(call, host)?))),
+            "ui/request" => answer(params, |req| handler.on_ui_request(req, host)),
+            "chat/turn_start" => answer(params, |turn| {
+                Ok(said("context", handler.on_turn_start(turn, host)?))
+            }),
+            "chat/turn_end" => answer(params, |turn| {
+                handler.on_turn_end(turn, host).map(|()| json!({}))
+            }),
+            "chat/session_start" => answer(params, |session| {
+                Ok(said("context", handler.on_session_start(session, host)?))
+            }),
+            "chat/tool_start" => answer(params, |call| {
+                Ok(said("deny", handler.on_tool_start(call, host)?))
+            }),
+            "chat/tool_end" => answer(params, |call| Ok(json!(handler.on_tool_end(call, host)?))),
+            "chat/deleted" => answer(params, |deleted| {
+                handler.on_chat_deleted(deleted, host).map(|()| json!({}))
+            }),
+            "chat/rewound" => answer(params, |rewound| {
+                handler.on_chat_rewound(rewound, host).map(|()| json!({}))
+            }),
+            other => Err(RpcError::method_not_found(format!(
+                "unknown method '{other}'"
+            ))),
         };
 
+        let response = match result {
+            Ok(result) => json!({ "jsonrpc": "2.0", "id": id, "result": result }),
+            Err(e) => error_reply(&id, e),
+        };
         write_json_line(writer, &response)?;
     }
 
@@ -780,7 +990,10 @@ mod tests {
             .map(|l| serde_json::from_str(l).unwrap())
             .collect();
         assert_eq!(replies.len(), 3);
-        assert_eq!(replies[0]["result"]["protocol"], 1);
+        assert_eq!(
+            replies[0]["result"],
+            json!({ "protocol": 1, "accepts": ["shutdown"] })
+        );
         assert_eq!(replies[1]["result"]["content"][0]["text"], "Hi, RMA!");
         assert_eq!(replies[2]["result"]["greeting"], "Hey");
     }
@@ -888,10 +1101,162 @@ mod tests {
                 hook(1, "chat/turn_start", start_params("hi")),
                 hook(2, "chat/turn_end", end_params()),
                 hook(3, "chat/tool_end", tool_params()),
+                hook(4, "chat/deleted", deleted_params()),
+                hook(5, "chat/rewound", rewound_params()),
+                hook(6, "plugin/shutdown", shutdown_params()),
+                hook(7, "action/run", json!({ "id": "install" })),
             ],
         );
-        assert_eq!(replies.len(), 3);
-        assert!(replies.iter().all(|r| r["result"] == json!({})));
+        assert_eq!(replies.len(), 7);
+        assert!(replies[..6].iter().all(|r| r["result"] == json!({})));
+        assert_eq!(replies[6]["error"]["code"], -32601);
+    }
+
+    fn event(attempt: u32) -> Value {
+        json!({ "id": "e1", "at": 1766500000000u64, "attempt": attempt })
+    }
+
+    fn deleted_params() -> Value {
+        json!({ "chat": { "id": "c1" }, "deleted_at": 1766500000000u64, "event": event(1) })
+    }
+
+    fn rewound_params() -> Value {
+        json!({ "chat": { "id": "c1" }, "from_turn": 3, "event": event(2) })
+    }
+
+    fn shutdown_params() -> Value {
+        json!({ "reason": "removed", "grace_ms": 60000, "delete_data": true })
+    }
+
+    #[test]
+    fn chat_events_actions_and_shutdown_reach_the_handler() {
+        #[derive(Default)]
+        struct Keeper {
+            told: Vec<String>,
+        }
+        impl PluginHandler for Keeper {
+            fn accepts_redelivery(&self) -> bool {
+                true
+            }
+
+            fn on_shutdown(&mut self, shutdown: Shutdown) -> Result<(), RpcError> {
+                assert_eq!(shutdown.reason, ShutdownReason::Removed);
+                assert!(shutdown.delete_data);
+                self.told.push(format!("stop in {}", shutdown.grace_ms));
+                Ok(())
+            }
+
+            fn on_action<R: BufRead, W: Write>(
+                &mut self,
+                id: &str,
+                host: &mut Host<'_, R, W>,
+            ) -> Result<Option<String>, RpcError> {
+                let mut status = Status::new(StatusState::Working, "Installing");
+                status.progress = Some(0.5);
+                status.actions = vec!["cancel".into()];
+                host.status(&status).unwrap();
+                Ok((id == "install").then(|| "Started.".into()))
+            }
+
+            fn on_chat_deleted<R: BufRead, W: Write>(
+                &mut self,
+                deleted: ChatDeleted,
+                _host: &mut Host<'_, R, W>,
+            ) -> Result<(), RpcError> {
+                self.told.push(format!("deleted {}", deleted.chat.id));
+                Err(RpcError::internal("not yet"))
+            }
+
+            fn on_chat_rewound<R: BufRead, W: Write>(
+                &mut self,
+                rewound: ChatRewound,
+                _host: &mut Host<'_, R, W>,
+            ) -> Result<(), RpcError> {
+                self.told.push(format!(
+                    "rewound to {}, try {}",
+                    rewound.from_turn, rewound.event.attempt
+                ));
+                Ok(())
+            }
+        }
+        let init = json!({
+            "protocol": 1,
+            "openremote": "0.7.0",
+            "plugin": { "id": "k@local", "name": "k", "root": "/k", "data": "/d",
+                        "shared_data": "/s", "scope": "machine" },
+            "platform": "linux"
+        });
+        let mut plugin = Keeper::default();
+        let replies = run(
+            &mut plugin,
+            &[
+                hook(1, "initialize", init),
+                hook(2, "action/run", json!({ "id": "install" })),
+                hook(3, "action/run", json!({ "id": "cancel" })),
+                hook(4, "chat/deleted", deleted_params()),
+                hook(5, "chat/rewound", rewound_params()),
+                hook(6, "plugin/shutdown", shutdown_params()),
+            ],
+        );
+        assert_eq!(
+            replies[0]["result"]["accepts"],
+            json!(["shutdown", "redelivery"])
+        );
+        assert_eq!(replies[1]["method"], "status");
+        assert_eq!(
+            replies[1]["params"],
+            json!({ "state": "working", "title": "Installing", "progress": 0.5, "actions": ["cancel"] })
+        );
+        assert_eq!(replies[2]["result"], json!({ "message": "Started." }));
+        assert_eq!(replies[4]["result"], json!({}));
+        assert_eq!(replies[5]["error"]["message"], "not yet");
+        assert_eq!(replies[6]["result"], json!({}));
+        assert_eq!(replies[7]["result"], json!({}));
+        assert_eq!(
+            plugin.told,
+            ["deleted c1", "rewound to 3, try 2", "stop in 60000"]
+        );
+    }
+
+    #[test]
+    fn turn_kinds_and_parts_are_read_and_an_older_rma_is_a_plain_message() {
+        let old: TurnStart = serde_json::from_value(start_params("hi")).unwrap();
+        assert_eq!(old.kind, TurnKind::Message);
+        assert!(old.can_add_context && old.command.is_none() && !old.chat.terminal);
+        let old: TurnEnd = serde_json::from_value(end_params()).unwrap();
+        assert!(old.event.is_none() && old.parts.is_empty());
+
+        let mut command = start_params("/review the diff");
+        command["kind"] = json!("command");
+        command["can_add_context"] = json!(false);
+        command["command"] = json!({ "name": "review", "args": "the diff" });
+        command["chat"]["terminal"] = json!(true);
+        let command: TurnStart = serde_json::from_value(command).unwrap();
+        assert_eq!(command.command.unwrap().args, "the diff");
+        assert!(!command.can_add_context && command.chat.terminal);
+
+        let mut answered = start_params("");
+        answered["kind"] = json!("answer");
+        answered["question"] = json!({ "tool": "AskUserQuestion", "items": [
+            { "question": "Which db?", "answers": ["Postgres"] },
+            { "question": "Password?", "answers": [], "secret": true }
+        ] });
+        let answered: TurnStart = serde_json::from_value(answered).unwrap();
+        let items = answered.question.unwrap().items;
+        assert!(!items[0].secret && items[1].secret);
+
+        let mut ended = end_params();
+        ended["event"] = event(1);
+        ended["kind"] = json!("message");
+        ended["parts"] = json!([
+            { "kind": "message", "text": "set it up", "origin": null },
+            { "kind": "answer", "question": "Which db?", "text": "Postgres", "origin": null },
+            { "kind": "steer", "text": "use port 5433", "origin": null }
+        ]);
+        let ended: TurnEnd = serde_json::from_value(ended).unwrap();
+        assert_eq!(ended.event.unwrap().id, "e1");
+        assert_eq!(ended.parts[1].question.as_deref(), Some("Which db?"));
+        assert_eq!(ended.parts[2].kind, TurnKind::Steer);
     }
 
     fn tool_params() -> Value {

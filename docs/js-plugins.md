@@ -51,6 +51,7 @@ Writing to a composer requires an active **click grant** created when the user c
   - Body: string, `ArrayBuffer`/view, `Blob`, `URLSearchParams`, or `FormData` (not `ReadableStream`), up to 48 MiB.
   - `timeoutMs`: default 120,000 ms, max 300,000 ms. Supports `AbortSignal`.
   - **SSRF & localhost rule**: only public internet `http`/`https` hosts are reachable by default (loopback, RFC1918, link-local, metadata `169.254.169.254`, IPv6 ULA/loopback are refused, DNS is pinned, redirects are never auto-followed). To allow a local server (e.g. local Whisper or Ollama at `http://127.0.0.1:8080/v1`), declare a `string` setting for the address and instruct the user to save it (typing it or clicking **Use default**) - manifest defaults alone never unlock private IPs.
+  - **Named addresses**: with [`hosts`](manifest-reference.md#hosts) in the manifest (`"requires": ["network_hosts"]`), requests go only to those addresses and to ones the user typed into a `string` setting. A listed `http://localhost:<port>` is reachable without a setting.
   - **Write-only secrets**: reference a declared secret in any header value as `{{secret:key}}`. The daemon injects the real secret outbound. If the secret is unset, that header is omitted. With `sendTo: "base_url"`, the daemon refuses to send the secret to any URL outside the user-saved `base_url`.
 
 ### Microphone (`microphone` power)

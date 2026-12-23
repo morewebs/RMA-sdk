@@ -119,12 +119,15 @@ node cli/rma-sdk.mjs validate-marketplace ./.claude-plugin/marketplace.json
 node cli/rma-sdk.mjs validate-acp ./acp-harnesses.json
 node cli/rma-sdk.mjs validate-skills ./skills
 ```
-`rma-sdk validate` mirrors the daemon's Rust validation checks (manifest version, reserved names, path confinement, OS entry presence, 64-char MCP tool name cap, 16-tool / 1,024-char description / 4,096-byte schema caps, icon names, `sendTo` targets, and harness flag conflicts).
+`rma-sdk validate` mirrors the daemon's Rust validation checks (manifest version, reserved names, path confinement, OS entry presence, 64-char MCP tool name cap, 16-tool / 1,024-char description / 4,096-byte schema caps, icon names, `sendTo` targets, hooks, `start`, `actions`, `show_when`, `hosts`, a built WASM module's exports, and harness flag conflicts).
 
 ### 2. Live Protocol Smoke Tests
 ```sh
 # Test a process plugin under RMA's exact scrubbed env + stdin EOF shutdown check
 node cli/rma-sdk.mjs smoke-process ./my-plugin --tool my_tool --args '{"text":"hi"}' --ui state
+
+# Press one of its actions, and send what a deleted chat sends
+node cli/rma-sdk.mjs smoke-process ./my-plugin --action install --chat-deleted
 
 # Test a harness driver's --probe, --commands, and spawn -> prompt -> shutdown loop
 node cli/rma-sdk.mjs smoke-harness ./my-harness --prompt "hello"
@@ -148,6 +151,6 @@ node cli/rma-sdk.mjs smoke-harness ./my-harness --prompt "hello"
 | `{{secret:api_key}}` header missing or refused | Secret has `sendTo: "base_url"` and user has not saved `base_url`, or request URL is outside `base_url` | Guide user to save `base_url` (or click **Use default**) and target URLs at or under it |
 | JS plugin view shows blank / module import error | Sandboxed opaque iframe cannot resolve relative ES `import` statements | Bundle JS into one file, or load classic `<script src="...">` tags in order from an `.html` file |
 | View accepted at review but doesn't appear | `view.place` set to `"machines"` or `"settings"` | Use `"place": "sidebar"` (the only view surface rendered in the console today) |
-| Process plugin hangs or stays alive after disable | Binary ignored stdin EOF | Exit cleanly with code 0 as soon as stdin returns EOF |
+| Process plugin hangs or stays alive after disable | Binary ignored stdin EOF | Exit cleanly with code 0 as soon as stdin returns EOF. For work that takes longer than a second to stop, accept [`plugin/shutdown`](process-plugins.md#7-pluginshutdown-rma---plugin) |
 | Windows update/remove refused on harness plugin | Running chat holds `.exe` file handle open | Stop the chat running that harness first, then update or remove |
 | `GET /openapi.json` returns 401 | Daemon mounts `/openapi.json` behind Bearer auth | Send `Authorization: Bearer <token>` (handled automatically by `@morewebs/rma-sdk` >= 0.2.0) |

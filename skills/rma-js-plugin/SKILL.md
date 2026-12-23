@@ -14,6 +14,7 @@ Create a folder containing `openremote.json` and your entry `.js` or `.html` fil
 - Put composer buttons in `contributes.composer_inputs` (each button may omit `entry` to share top-level `entry`, or declare its own relative `.js`/`.html` file).
 - Put panels in `contributes.views` with `"place": "sidebar"` and a relative `"entry"`.
 - Declare only needed powers (`network`, `microphone`, `read_chats`, `agent_tools`).
+- To hold `openremote.fetch` to known addresses, or to reach a fixed port on this computer without a setting, list them in top-level `"hosts"` with `"requires": ["network_hosts"]`.
 
 ## 2. Obey Sandbox & Frame Constraints
 

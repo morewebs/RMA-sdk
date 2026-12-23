@@ -19,6 +19,7 @@ node cli/rma-sdk.mjs init js-composer my-button
 node cli/rma-sdk.mjs init js-view my-panel
 node cli/rma-sdk.mjs init process-fullstack my-toolset
 node cli/rma-sdk.mjs init process-hooks my-memory
+node cli/rma-sdk.mjs init process-setup my-local-server
 node cli/rma-sdk.mjs init wasm-tools my-wasm-tools
 node cli/rma-sdk.mjs init harness my-agent-harness
 node cli/rma-sdk.mjs init content my-team-pack
@@ -33,7 +34,8 @@ node cli/rma-sdk.mjs init marketplace my-catalog
 ```sh
 node cli/rma-sdk.mjs validate ./my-button
 node cli/rma-sdk.mjs smoke-process ./examples/03-process-workspace-inspector --tool workspace_summary --ui status
-node cli/rma-sdk.mjs smoke-process ./examples/11-process-turn-memory --turn-start "hello" --turn-end "hi"
+node cli/rma-sdk.mjs smoke-process ./examples/11-process-turn-memory --turn-start "hello" --turn-end "hi" --chat-deleted
+node cli/rma-sdk.mjs smoke-process ./examples/12-process-setup --action build
 node cli/rma-sdk.mjs smoke-harness ./examples/05-harness-minimal
 node cli/rma-sdk.mjs validate-marketplace ./examples/10-marketplace-starter/.claude-plugin/marketplace.json
 node cli/rma-sdk.mjs validate-skills ./skills
@@ -54,6 +56,7 @@ Open **Plugins > Install from a file or link > Folder** in RMA and pick your plu
 | Sandboxed agent tools (text/JSON transforms, pure compute, public HTTP APIs) | **WASM Plugin** | `runtime: "wasm"`, `tool.wasm` | [docs/wasm-plugins.md](docs/wasm-plugins.md), [examples/04-wasm-json-tools](examples/04-wasm-json-tools) |
 | Native agent tools + full-stack sidebar UI + local CLI/filesystem orchestration | **Process Plugin** | `runtime: "process"`, JSON-RPC 2.0 stdio | [docs/process-plugins.md](docs/process-plugins.md), [examples/03-process-workspace-inspector](examples/03-process-workspace-inspector) |
 | Memory and context for every App: add to a message before it goes, hear what was said | **Process Plugin** | `runtime: "process"`, `contributes.hooks` | [docs/process-plugins.md](docs/process-plugins.md#turn-hooks), [examples/11-process-turn-memory](examples/11-process-turn-memory) |
+| A plugin the user sets up with a button, or that looks after a local server: status, actions, start with RMA | **Process Plugin** | `runtime: "process"`, `contributes.start` and `actions` | [docs/process-plugins.md](docs/process-plugins.md#setup-status-and-actions), [examples/12-process-setup](examples/12-process-setup) |
 | Add a new coding-agent CLI as a first-class RMA App | **Harness Plugin** | `runtime: "process"`, top-level `harness` block | [docs/harness-plugins.md](docs/harness-plugins.md), [examples/05-harness-minimal](examples/05-harness-minimal) |
 | Add any Agent Client Protocol CLI with zero custom code | **ACP Harness** | `~/.openremote/acp-harnesses.json` | [docs/content-and-acp.md](docs/content-and-acp.md), [examples/07-acp-custom-agent](examples/07-acp-custom-agent) |
 | Share reusable skills, slash commands, subagents, hooks, and MCP servers | **Content / Claude Plugin** | `runtime: "content"` + `.claude-plugin/plugin.json` | [docs/content-and-acp.md](docs/content-and-acp.md), [examples/06-content-team-pack](examples/06-content-team-pack) |
@@ -90,7 +93,7 @@ Every doc, schema, helper, and skill in this repository uses the exact names the
 | [`packages/plugin-js/`](packages/plugin-js/) | Complete TypeScript declarations for `window.openremote` + DOM/composer helpers |
 | [`packages/plugin-process-node/`](packages/plugin-process-node/) | Zero-dependency Node JSON-RPC & NDJSON helpers for process plugins and harness drivers |
 | [`packages/plugin-rust/`](packages/plugin-rust/) | Rust workspace with `rma-plugin-sdk`, `rma-wasm-sdk`, and `rma-harness-sdk` |
-| [`examples/`](examples/) | 11 runnable, validated examples (including compiled Rust process, WASM, and harness binaries) |
+| [`examples/`](examples/) | 12 runnable, validated examples (including compiled Rust process, WASM, and harness binaries) |
 | [`tests/`](tests/) | Automated test suite validating CLI, helpers, schemas, skills, and examples |
 
 ## License
