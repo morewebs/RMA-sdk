@@ -14,6 +14,17 @@ Single source of truth for exact runtime identifiers and validation bounds check
 - ACP config: `<data_dir>/acp-harnesses.json`
 - Webhook header: `X-OpenRemote-Webhook-Key` (or query `?key=<secret>`)
 
+## Requirements & Versions
+
+- `requires` (top level, optional): list of host feature words, today `turn_hooks` and `harness_icon`. An unknown word or a wrong type is refused. Mirrored in a catalog as `metadata.openremote.requires`. Cosmetic features (a harness icon) are not listed.
+- `harness.icon` (optional): `.svg` or `.png` inside the plugin folder, <= 128 KiB, PNG <= 1024 x 1024 px. Invalid falls back to the generic mark.
+- Updates are offered only when `version` differs: bump it with every shipped change.
+
+## Shipped Binaries
+
+- `bin/windows-x64/<name>.exe`, `bin/linux-x64/<name>`, `bin/macos/<name>` (universal). Fallback `command: "bin/<name>"`; per-system overrides are objects `{ "command": ... }`.
+- Build with `--remap-path-prefix` (source, cargo, rustup, target) so no local path ships. Details: `docs/marketplaces-and-testing.md`.
+
 ## Naming & Budget Caps
 
 - Plugin `name` and `harness.id`: `^[a-z][a-z0-9-]{0,63}$`. Reserved (refused): `stage`, `claude`, `codex`, `grok`, `pi`, `opencode`, `agy`.

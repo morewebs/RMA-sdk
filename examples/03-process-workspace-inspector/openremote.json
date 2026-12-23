@@ -1,7 +1,7 @@
 {
   "api": 1,
   "name": "workspace-inspector",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Full-stack Rust process plugin: agent tools, sidebar view, and composer button.",
   "runtime": "process",
   "entry": {
@@ -10,7 +10,9 @@
     "windows": {
       "command": "bin/windows-x64/workspace-inspector.exe",
       "args": []
-    }
+    },
+    "macos": { "command": "bin/macos/workspace-inspector", "args": [] },
+    "linux": { "command": "bin/linux-x64/workspace-inspector", "args": [] }
   },
   "powers": ["run_programs", "agent_tools"],
   "contributes": {

@@ -25,7 +25,7 @@ Each tool call runs on a fresh `wasmi` instance (no state persists between calls
 ## 3. Build & Verify Before Finishing
 
 1. Ensure target installed (`rustup target add wasm32-unknown-unknown`) and build:
-   `cargo build --release --target wasm32-unknown-unknown`
-2. Copy `target/wasm32-unknown-unknown/release/<crate>.wasm` to `tool.wasm` inside the plugin folder.
+   `cargo build --release --target wasm32-unknown-unknown` (with `--remap-path-prefix` for the source, cargo, rustup and target folders, as the `build.sh` from `rma-sdk init` does)
+2. Copy `target/wasm32-unknown-unknown/release/<crate>.wasm` to `tool.wasm` inside the plugin folder, and bump `version` with every shipped change.
 3. Run `node cli/rma-sdk.mjs validate <plugin-dir>` and confirm `[PASS]`.
 4. Verify the compiled `.wasm` exports `memory`, `or_alloc`, and `or_call` and imports only allowed `"openremote"` functions (and zero `wasi_*` modules).

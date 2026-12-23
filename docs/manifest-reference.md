@@ -10,15 +10,33 @@ Machine-readable JSON Schema: [`schemas/openremote.schema.json`](../schemas/open
 |---|---|---|
 | `api` | Yes | Must be integer `1`. |
 | `name` | Yes (here or in `.claude-plugin/plugin.json`) | Lowercase kebab-case (`^[a-z][a-z0-9-]{0,63}$`). Cannot be `stage` or a built-in harness id (`claude`, `codex`, `grok`, `pi`, `opencode`, `agy`). |
-| `version` | No | Shown during install review and used to detect updates. |
+| `version` | No, but ship one | Shown during install review. RMA offers an update only when the version differs, so [bump it with every shipped change](marketplaces-and-testing.md#bump-the-version-on-every-shipped-change). |
+| `requires` | No | List of host feature words the plugin cannot run without (see [`requires`](#requires)). |
 | `description` | No | One-line summary shown at install review. |
 | `runtime` | Yes | `"process"`, `"wasm"`, `"js"`, or `"content"`. |
-| `entry` | When plugin runs code | Confined relative path inside the plugin folder (or `{ command, args, windows, macos, linux }` for `process`). Bare PATH binaries (`node`, `python3`, `/bin/sh`) are refused. |
+| `entry` | When plugin runs code | Confined relative path inside the plugin folder (or `{ command, args, windows, macos, linux }` for `process`, where each per-system value is itself `{ command, args }`). Bare PATH binaries (`node`, `python3`, `/bin/sh`) are refused. |
 | `powers` | No | Array of declared powers (below). |
 | `harness` | No | Top-level custom harness declaration (see [harness-plugins.md](harness-plugins.md)). `contributes.harnesses` is refused. |
 | `contributes` | No | Object with any subset of `tools`, `composer_inputs`, `views`, `settings`, `hooks`. Unknown keys are refused so nothing hides from install review. |
 
 > **Tip:** Do not put `displayName` inside `openremote.json` - the daemon ignores it and formats `name` in sentence case (`prompt-templates` -> "Prompt templates"). Put `displayName` in `.claude-plugin/marketplace.json` for catalog cards.
+
+## `requires`
+
+```json
+"requires": ["turn_hooks"]
+```
+
+| Word | The host can |
+|---|---|
+| `turn_hooks` | Send `chat/turn_start` and `chat/turn_end` to a plugin with `contributes.hooks` |
+| `harness_icon` | Show a harness's own [`icon`](harness-plugins.md#icon) |
+
+- A word the host does not know means the plugin is refused at review, with a sentence saying it needs a newer RMA and naming the word.
+- No field means no requirement. Anything that is not a list of strings is refused.
+- List only what the plugin cannot work without. An icon is cosmetic: a plugin that only has one does not list `harness_icon`.
+- A marketplace mirrors the list as [`metadata.openremote.requires`](marketplaces-and-testing.md#requires-in-a-catalog).
+- An RMA from before `requires` existed ignores the field, so it is not a guard against those.
 
 ## Powers & Install-Record Pinning
 

@@ -44,6 +44,12 @@
       "type": "string",
       "description": "One-line description shown on the install review screen."
     },
+    "requires": {
+      "type": "array",
+      "items": { "type": "string" },
+      "examples": [["turn_hooks"]],
+      "description": "Host features this plugin cannot run without. Known words: turn_hooks, harness_icon. RMA refuses a plugin naming a word it does not know and says it needs a newer RMA. Absent means no requirement."
+    },
     "runtime": {
       "type": "string",
       "enum": ["process", "wasm", "js", "content"],
@@ -100,6 +106,11 @@
           "pattern": "^[a-z][a-z0-9-]{0,63}$"
         },
         "name": { "type": "string", "minLength": 1 },
+        "icon": {
+          "type": "string",
+          "pattern": "\\.(svg|png)$",
+          "description": "Relative path inside the plugin folder to an .svg or .png mark (at most 128 KiB; PNG at most 1024x1024). Shown as an image. Missing or invalid falls back to the generic mark."
+        },
         "driver": {
           "oneOf": [
             { "type": "string", "minLength": 1 },
@@ -166,7 +177,8 @@
         "mcp": { "type": "boolean" },
         "commands": { "type": "boolean" },
         "one_prompt_at_a_time": { "type": "boolean" },
-        "steers_mid_turn": { "type": "boolean" }
+        "steers_mid_turn": { "type": "boolean" },
+        "attachments": { "type": "boolean" }
       }
     },
     "contributes": {
@@ -272,21 +284,16 @@
   },
   "$defs": {
     "platformCommand": {
-      "oneOf": [
-        { "type": "string", "minLength": 1 },
-        {
-          "type": "object",
-          "required": ["command"],
-          "additionalProperties": false,
-          "properties": {
-            "command": { "type": "string", "minLength": 1 },
-            "args": {
-              "type": "array",
-              "items": { "type": "string" }
-            }
-          }
+      "type": "object",
+      "required": ["command"],
+      "additionalProperties": false,
+      "properties": {
+        "command": { "type": "string", "minLength": 1 },
+        "args": {
+          "type": "array",
+          "items": { "type": "string" }
         }
-      ]
+      }
     },
     "toolSchema": {
       "type": "object",

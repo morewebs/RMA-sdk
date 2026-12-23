@@ -18,14 +18,17 @@ Working examples & SDKs:
   "entry": {
     "command": "bin/workspace-inspector",
     "args": ["--root", "${OPENREMOTE_PLUGIN_ROOT}"],
-    "windows": { "command": "bin/windows-x64/workspace-inspector.exe", "args": [] }
+    "windows": { "command": "bin/windows-x64/workspace-inspector.exe", "args": [] },
+    "macos": { "command": "bin/macos/workspace-inspector", "args": [] },
+    "linux": { "command": "bin/linux-x64/workspace-inspector", "args": [] }
   },
   "powers": ["run_programs", "agent_tools"]
 }
 ```
 
 - **No bare PATH commands**: `"command": "node"` or `"python3"` is refused at install review. The executable must be a real file inside the plugin folder (checked after resolving symlinks/junctions). Ship compiled Rust/Go/C/Zig binaries, Node SEA single-file executables, or per-OS launchers inside `bin/`.
-- **Platform overrides**: optional `windows`, `macos`, and `linux` keys override `command`/`args` on that OS. The entry for the user's current OS must exist at install time.
+- **Platform overrides**: optional `windows`, `macos`, and `linux` keys override `command`/`args` on that OS. Each is an object with its own `command` (a bare string is refused), and the top-level `command` is still required as the fallback. The program for the user's current OS must exist at install time.
+- **Layout, local paths and versions**: see [Shipping per-platform binaries](marketplaces-and-testing.md#shipping-per-platform-binaries).
 
 ## Lifecycle & Scrubbed Environment
 
@@ -117,6 +120,7 @@ A `process` plugin can hear of a chat's turns, in every App:
 
 - The only names are `turn_start` and `turn_end`, each listed once. `wasm`, `js` and `content` plugins are refused.
 - A plugin that declares a hook needs an `entry`, and declaring one implies `read_chats`: the install review says it reads chats. An update that adds a hook is called out like a new power.
+- Add `"requires": ["turn_hooks"]` so a catalog can say the plugin [needs a newer RMA](manifest-reference.md#requires).
 - An RMA without turn hooks refuses the plugin at review with `contributes.hooks is not something this OpenRemote knows`.
 
 ### `chat/turn_start` (RMA -> Plugin, 8s)

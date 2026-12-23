@@ -27,9 +27,11 @@ Create a Git repository with `.claude-plugin/marketplace.json` matching `schemas
 - For each entry in `plugins[]`, include `name`, `displayName`, `description`, `version`, `source`, and `metadata.openremote`:
   - `runtime`: `js | wasm | process | content`
   - `powers`: preview of powers for Discover cards
+  - `requires`: the plugin's own `requires` list, mirrored, so a host that lacks a word lists it as not installable
   - `icon`: optional PNG path relative to the **marketplace root** (`<= 128 KiB`, `<= 1024x1024 px`, total catalog icons `<= 1 MiB`; never external URLs)
 - Supported `source` types: relative `"./plugin-dir"`, `github`, `git`, `git-subdir`, `npm`, `archive`/`url` zip (HTTPS + 64-hex `sha256` required), or `command` (`machine` scope only). You may also add an optional 64-hex `"content_sha256"` pin on any catalog entry to verify the fetched plugin tree before staging.
-- For `process` and `harness` plugins in a marketplace, include prebuilt platform binaries inside each plugin's `bin/` directory (or pin per-platform release archives with `sha256`).
+- For `process` and `harness` plugins in a marketplace, include prebuilt binaries at `bin/windows-x64/<name>.exe`, `bin/linux-x64/<name>` and `bin/macos/<name>` (or pin per-platform release archives with `sha256`), with no local paths in them.
+- Bump `version` (manifest and catalog entry) with every shipped change: RMA offers an update only when the version differs.
 
 ## 3. Verify Before Finishing
 

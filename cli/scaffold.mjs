@@ -21,6 +21,93 @@ export const TEMPLATES = [
   'marketplace',
 ];
 
+// A shipped binary must not carry the builder's paths (user folder, checkout,
+// cargo, rustup, target folder). The last matching remap wins.
+function remapBlock(source, alias, targetDefault) {
+  return `# Nothing built here may carry this computer's paths.
+native() { if command -v cygpath >/dev/null 2>&1; then cygpath -w "$1"; else printf '%s' "$1"; fi; }
+flag() { printf -- '--remap-path-prefix=%s=%s' "$(native "$1")" "$2"; }
+sep=$(printf '\\037')
+target="\${CARGO_TARGET_DIR:-$PWD/${targetDefault}}"
+CARGO_ENCODED_RUSTFLAGS="$(flag "${source}" ${alias})$sep$(flag "\${CARGO_HOME:-$HOME/.cargo}" /cargo)$sep$(flag "\${RUSTUP_HOME:-$HOME/.rustup}" /rustup)$sep$(flag "$target" /target)"
+export CARGO_ENCODED_RUSTFLAGS
+# Stripping also keeps the debug-file path out of a Windows .exe.
+export CARGO_PROFILE_RELEASE_STRIP=symbols
+`;
+}
+
+const VERSION_NOTE = `# When anything you ship changes, bump "version" in openremote.json: RMA only
+# offers an update when the version differs.`;
+
+// build.sh for a native program: `dir` holds its Cargo.toml, `bin` is its name.
+export function nativeBuildScript(dir, bin, { source = '$PWD', alias = '/plugin' } = {}) {
+  const build = `cargo build --release --manifest-path ${dir}/Cargo.toml`;
+  return `#!/usr/bin/env bash
+# Builds ${bin} for this system into the place openremote.json names:
+#   bin/windows-x64/${bin}.exe, bin/linux-x64/${bin}, bin/macos/${bin} (universal)
+${VERSION_NOTE}
+set -euo pipefail
+cd "$(dirname "$0")"
+
+${remapBlock(source, alias, `${dir}/target`)}
+case "$(uname -s)" in
+  MINGW* | MSYS* | CYGWIN*)
+    ${build}
+    mkdir -p bin/windows-x64
+    cp "$target/release/${bin}.exe" bin/windows-x64/${bin}.exe
+    ;;
+  Darwin)
+    # First: rustup target add aarch64-apple-darwin x86_64-apple-darwin
+    for arch in aarch64 x86_64; do
+      ${build} --target "$arch-apple-darwin"
+    done
+    mkdir -p bin/macos
+    lipo -create -output bin/macos/${bin} "$target/aarch64-apple-darwin/release/${bin}" "$target/x86_64-apple-darwin/release/${bin}"
+    chmod +x bin/macos/${bin}
+    ;;
+  Linux)
+    if [ "$(uname -m)" != x86_64 ]; then
+      echo "bin/linux-x64 takes an x86_64 build" >&2
+      exit 1
+    fi
+    ${build}
+    mkdir -p bin/linux-x64
+    cp "$target/release/${bin}" bin/linux-x64/${bin}
+    chmod +x bin/linux-x64/${bin}
+    ;;
+  *)
+    echo "unsupported system: $(uname -s)" >&2
+    exit 1
+    ;;
+esac
+`;
+}
+
+// build.sh for a WASM tool module.
+export function wasmBuildScript(crate, { source = '$PWD', alias = '/plugin' } = {}) {
+  return `#!/usr/bin/env bash
+# Builds tool.wasm.
+${VERSION_NOTE}
+set -euo pipefail
+cd "$(dirname "$0")"
+
+${remapBlock(source, alias, 'target')}
+cargo build --release --target wasm32-unknown-unknown
+cp "$target/wasm32-unknown-unknown/release/${crate}.wasm" tool.wasm
+`;
+}
+
+// The per-system entry of a process plugin whose program is named `bin`.
+function programEntry(bin) {
+  return {
+    command: `bin/${bin}`,
+    args: [],
+    windows: { command: `bin/windows-x64/${bin}.exe`, args: [] },
+    macos: { command: `bin/macos/${bin}`, args: [] },
+    linux: { command: `bin/linux-x64/${bin}`, args: [] },
+  };
+}
+
 function writeFiles(root, files) {
   for (const [rel, content] of Object.entries(files)) {
     const full = join(root, rel);
@@ -210,11 +297,7 @@ or.composer.onClick(async ({ input, composer }) => {
       version: '0.1.0',
       description: `${title} process plugin for RMA.`,
       runtime: 'process',
-      entry: {
-        command: `bin/${name}`,
-        args: [],
-        windows: { command: `bin/windows-x64/${name}.exe`, args: [] },
-      },
+      entry: programEntry(name),
       powers: ['run_programs', 'agent_tools'],
       contributes: {
         tools: [
@@ -263,19 +346,7 @@ or.composer.onClick(async ({ input, composer }) => {
     };
     const files = {
       'openremote.json': JSON.stringify(manifest, null, 2) + '\n',
-      'build.sh': `#!/usr/bin/env bash
-set -euo pipefail
-cd "$(dirname "$0")"
-cargo build --release --manifest-path program/Cargo.toml
-if [[ "\${OS:-}" == "Windows_NT" ]]; then
-  mkdir -p bin/windows-x64
-  cp program/target/release/${name}.exe bin/windows-x64/${name}.exe
-else
-  mkdir -p bin
-  cp program/target/release/${name} bin/${name}
-  chmod +x bin/${name}
-fi
-`,
+      'build.sh': nativeBuildScript('program', name),
       'program/Cargo.toml': `[package]
 name = "${name}"
 version = "0.1.0"
@@ -344,7 +415,7 @@ fn main() {
     }
 }
 `,
-      'README.md': `# ${title}\n\nBuild the binary with \`./build.sh\` (or \`cargo build --release --manifest-path program/Cargo.toml\` and copy into \`bin/\`), then install this folder in RMA.\n`,
+      'README.md': `# ${title}\n\nBuild the binary with \`./build.sh\`, then install this folder in RMA. Bump \`version\` in \`openremote.json\` with every change you ship.\n`,
     };
     if (fullstack) {
       files['ui/composer.js'] = `'use strict'
@@ -394,12 +465,9 @@ or.composer.onClick(async () => {
           version: '0.1.0',
           description: `${title} turn hooks for RMA.`,
           runtime: 'process',
-          entry: {
-            command: `bin/${name}`,
-            args: [],
-            windows: { command: `bin/windows-x64/${name}.exe`, args: [] },
-          },
+          entry: programEntry(name),
           powers: ['run_programs', 'read_chats'],
+          requires: ['turn_hooks'],
           contributes: {
             hooks: ['turn_start', 'turn_end'],
             settings: [
@@ -415,20 +483,7 @@ or.composer.onClick(async () => {
         null,
         2,
       ) + '\n',
-      'build.sh': `#!/usr/bin/env bash
-set -euo pipefail
-cd "$(dirname "$0")"
-cargo build --release --manifest-path program/Cargo.toml
-out="\${CARGO_TARGET_DIR:-program/target}/release"
-if [[ "\${OS:-}" == "Windows_NT" ]]; then
-  mkdir -p bin/windows-x64
-  cp "$out/${name}.exe" bin/windows-x64/${name}.exe
-else
-  mkdir -p bin
-  cp "$out/${name}" bin/${name}
-  chmod +x bin/${name}
-fi
-`,
+      'build.sh': nativeBuildScript('program', name),
       'program/Cargo.toml': `[package]
 name = "${name}"
 version = "0.1.0"
@@ -557,12 +612,7 @@ pub extern "C" fn or_call(ptr: i32, len: i32) -> i64 {
     ((out_ptr << 32) | (out_len & 0xffff_ffff)) as i64
 }
 `,
-      'build.sh': `#!/usr/bin/env bash
-set -euo pipefail
-cd "$(dirname "$0")"
-cargo build --release --target wasm32-unknown-unknown
-cp target/wasm32-unknown-unknown/release/${snake}.wasm tool.wasm
-`,
+      'build.sh': wasmBuildScript(snake),
       'README.md': `# ${title}\n\nRequires \`rustup target add wasm32-unknown-unknown\`. Run \`./build.sh\` to produce \`tool.wasm\`, then install this folder in RMA.\n`,
     });
   } else if (template === 'harness') {
@@ -579,10 +629,11 @@ cp target/wasm32-unknown-unknown/release/${snake}.wasm tool.wasm
             api: 1,
             id: name,
             name: title,
+            icon: 'icon.svg',
             driver: {
               windows: `bin/windows-x64/${name}-driver.exe`,
-              macos: `bin/${name}-driver`,
-              linux: `bin/${name}-driver`,
+              macos: `bin/macos/${name}-driver`,
+              linux: `bin/linux-x64/${name}-driver`,
               default: `bin/${name}-driver`,
             },
             args: [],
@@ -674,18 +725,8 @@ fn main() {
     }
 }
 `,
-      'build.sh': `#!/usr/bin/env bash
-set -euo pipefail
-cd "$(dirname "$0")"
-cargo build --release --manifest-path driver/Cargo.toml
-if [[ "\${OS:-}" == "Windows_NT" ]]; then
-  mkdir -p bin/windows-x64
-  cp driver/target/release/${name}-driver.exe bin/windows-x64/${name}-driver.exe
-else
-  mkdir -p bin
-  cp driver/target/release/${name}-driver bin/${name}-driver
-  chmod +x bin/${name}-driver
-fi
+      'build.sh': nativeBuildScript('driver', `${name}-driver`),
+      'icon.svg': `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#8a8f98" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 7l5 5-5 5M12 17h7"/></svg>
 `,
       'README.md': `# ${title} Harness Plugin\n\nBuild the driver with \`./build.sh\`, verify with \`rma-sdk smoke-harness .\`, then install in RMA.\n`,
     });

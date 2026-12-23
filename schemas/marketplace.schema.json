@@ -92,6 +92,11 @@
                 "type": "object",
                 "properties": {
                   "runtime": { "type": "string", "enum": ["process", "wasm", "js", "content"] },
+                  "requires": {
+                    "type": "array",
+                    "items": { "type": "string" },
+                    "description": "Mirror of the plugin's openremote.json 'requires'. A host lacking a word lists the entry as not installable, and does not offer an update to it."
+                  },
                   "powers": {
                     "type": "array",
                     "items": {

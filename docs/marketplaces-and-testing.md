@@ -55,7 +55,58 @@ Working example & JSON Schema:
   - npm: `{"source":"npm","package":"...","version":"..."}`
   - Command: `{"source":"command","command":"...","timeout":60}` (`machine` scope only; never auto-updated if powers grow)
 - **Truth at install & supply-chain pins**: catalog metadata is only for Discover cards. When a user clicks Install, RMA always reads and validates the plugin's real `openremote.json`. Optionally add `"content_sha256": "<64-hex-sha256>"` on a catalog entry to pin the fetched plugin tree's content hash; RMA refuses staging if the tree hash differs.
-- **Shipping compiled binaries**: a marketplace installs a plugin folder as-is, so for `process` and `harness` plugins include prebuilt binaries under `bin/` (e.g. `bin/windows-x64/<name>.exe`, `bin/<name>`) or publish per-platform archives with SHA-256 hashes.
+- **Shipping compiled binaries**: see [Shipping per-platform binaries](#shipping-per-platform-binaries).
+
+### `requires` in a catalog
+
+Mirror the plugin's [`requires`](manifest-reference.md#requires) on its entry:
+
+```json
+"metadata": { "openremote": { "runtime": "process", "requires": ["turn_hooks"] } }
+```
+
+- An entry that needs something this host lacks is listed as not installable, with that reason.
+- An update that needs something this host lacks is not offered as installable. The installed copy keeps working, and the user is told the update needs a newer RMA.
+- `rma-sdk validate-marketplace` warns when a plugin folder requires a word its entry does not mirror.
+
+## Shipping a Plugin
+
+### Shipping per-platform binaries
+
+A marketplace installs a plugin folder as it is, without building it. A `process` or `harness` plugin ships its programs in this layout:
+
+| System | Path |
+|---|---|
+| Windows | `bin/windows-x64/<name>.exe` |
+| Linux | `bin/linux-x64/<name>` |
+| macOS | `bin/macos/<name>` (universal: Apple silicon and Intel, joined with `lipo`) |
+
+The manifest keeps `"command": "bin/<name>"` as the fallback and names each system's program:
+
+```json
+"entry": {
+  "command": "bin/my-plugin",
+  "windows": { "command": "bin/windows-x64/my-plugin.exe" },
+  "macos": { "command": "bin/macos/my-plugin" },
+  "linux": { "command": "bin/linux-x64/my-plugin" }
+}
+```
+
+A harness names the same paths in `harness.driver`, with `default` as the fallback. The `build.sh` that `rma-sdk init` writes builds into this layout for the system it runs on, so run it once per system and keep every result. Mark the Linux and macOS programs executable in Git (`git update-index --chmod=+x <path>`), which a commit made on Windows does not do by itself. You can also publish per-platform archives with SHA-256 hashes.
+
+### Keeping local paths out of binaries
+
+A Rust release build records source paths for its panic messages, including your user folder. Check before you publish:
+
+```sh
+grep -a -E 'Users|/home/' bin/*/* tool.wasm
+```
+
+The `build.sh` in every example and scaffold prevents this with `--remap-path-prefix` for the source folder, the cargo home, the rustup home and the target folder (passed in `CARGO_ENCODED_RUSTFLAGS`, so paths with spaces work), and strips symbols so a Windows `.exe` names no debug file. A crate that compiles C code needs its own compiler's path trimming as well. Other languages have their own switch, such as `go build -trimpath`.
+
+### Bump the version on every shipped change
+
+RMA offers an update only when the version differs. A rebuilt binary, an edited page or a changed manifest under the same version never reaches anyone who already installed the plugin. Change `version` in `openremote.json` (and in `.claude-plugin/plugin.json` and the catalog entry, where you have them) in the same commit as the change.
 
 ---
 

@@ -1,7 +1,7 @@
 {
   "api": 1,
   "name": "minimal-harness",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Reference custom harness plugin demonstrating --probe, --catalog, --commands, live model switching, and NDJSON streaming.",
   "runtime": "process",
   "powers": ["run_programs"],
@@ -9,10 +9,11 @@
     "api": 1,
     "id": "minimal-harness",
     "name": "Minimal Harness",
+    "icon": "icon.svg",
     "driver": {
       "windows": "bin/windows-x64/minimal-harness-driver.exe",
-      "macos": "bin/minimal-harness-driver",
-      "linux": "bin/minimal-harness-driver",
+      "macos": "bin/macos/minimal-harness-driver",
+      "linux": "bin/linux-x64/minimal-harness-driver",
       "default": "bin/minimal-harness-driver"
     },
     "args": [],

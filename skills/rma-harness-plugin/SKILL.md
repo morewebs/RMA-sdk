@@ -17,6 +17,7 @@ Read [`../rma-develop/references/contracts.md`](../rma-develop/references/contra
 - Set `"api": 1`, `"runtime": "process"`, `"powers": ["run_programs", ...]` (add `"agent_tools"` and `"read_chats"` only when `"mcp": true` hands RMA's MCP servers to the agent).
 - Declare the top-level `"harness"` object (`contributes.harnesses` is refused):
   - `"api": 1`, unique kebab-case `"id"`, human `"name"`, confined per-OS `"driver"` map (`windows`, `macos`, `linux`, `default`).
+  - Optional `"icon"`: an `.svg` or `.png` inside the plugin folder (<= 128 KiB). Cosmetic, so no `requires` entry.
   - Optional `"models"`, `"default_model"`, `"models_file"` (populated by `--catalog`).
   - Optional `"settings": "live"` (only `"live"` is valid; omit for restart-on-change).
   - Optional `"permission_modes"` (`[{"w":"ask","l":"Ask first"}]`) and `"default_permission"` (must appear in `permission_modes`).
@@ -39,6 +40,6 @@ Use `packages/plugin-rust/crates/rma-harness-sdk` (or `packages/plugin-process-n
 
 ## 4. Build & Verify Before Finishing
 
-1. Compile and stage the driver binary into `bin/` as declared in `harness.driver`.
+1. Compile and stage the driver into `bin/windows-x64/`, `bin/linux-x64/` or `bin/macos/` as declared in `harness.driver`, with a `build.sh` that remaps local paths. Bump `version` with every shipped change.
 2. Run `node cli/rma-sdk.mjs validate <plugin-dir>` and confirm `[PASS]`.
 3. Run `node cli/rma-sdk.mjs smoke-harness <plugin-dir>` and confirm `[PASS]` (`--probe`, `--commands`, `initialized` -> `turn_completed` -> clean exit).

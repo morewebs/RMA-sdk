@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { PassThrough } from 'node:stream';
 import { spawn } from 'node:child_process';
 
@@ -363,4 +363,183 @@ test('Node process plugin and harness driver helpers handle round-trips over str
     onPrompt: () => {},
   });
   assert.equal(JSON.parse(hBuf.trim()).available, true);
+});
+
+// A throwaway plugin folder: write(files) sets it up, check(manifest) validates it.
+function pluginFolder(t) {
+  const dir = mkdtempSync(join(tmpdir(), 'rma-sdk-host-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const write = (rel, content = '') => {
+    mkdirSync(dirname(join(dir, rel)), { recursive: true });
+    writeFileSync(join(dir, rel), content);
+  };
+  const check = (manifest) => {
+    write('openremote.json', JSON.stringify({ api: 1, name: 'memo', runtime: 'content', ...manifest }));
+    return validatePluginDir(dir);
+  };
+  return { dir, write, check };
+}
+
+// A PNG signature and IHDR of the given size: all the host reads of a mark.
+function pngHeader(width, height) {
+  const buf = Buffer.alloc(33);
+  Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13]).copy(buf);
+  buf.write('IHDR', 12, 'ascii');
+  buf.writeUInt32BE(width, 16);
+  buf.writeUInt32BE(height, 20);
+  return buf;
+}
+
+test('validator holds "requires" to the feature words the host knows', (t) => {
+  const { check } = pluginFolder(t);
+  for (const requires of [undefined, [], ['turn_hooks'], ['turn_hooks', 'harness_icon']]) {
+    const res = check({ requires });
+    assert.equal(res.ok, true, `${JSON.stringify(requires)}: ${JSON.stringify(res.errors)}`);
+  }
+  for (const requires of ['turn_hooks', 1, {}, null, [1], ['turn_hooks', null]]) {
+    const res = check({ requires });
+    assert.ok(res.errors.some((e) => e.includes("'requires'")), `${JSON.stringify(requires)}: ${JSON.stringify(res.errors)}`);
+  }
+  const newer = check({ requires: ['turn_hooks', 'time_travel'] });
+  assert.equal(newer.ok, false);
+  assert.ok(newer.errors.some((e) => e.includes('newer RMA') && e.includes("'time_travel'")), JSON.stringify(newer.errors));
+});
+
+test('validator suggests requires: ["turn_hooks"] for a plugin with hooks', (t) => {
+  const { write, check } = pluginFolder(t);
+  write('run');
+  const manifest = { runtime: 'process', entry: 'run', contributes: { hooks: ['turn_end'] } };
+  assert.ok(check(manifest).warnings.some((w) => w.includes('turn_hooks')));
+  assert.equal(check({ ...manifest, requires: ['turn_hooks'] }).warnings.length, 0);
+});
+
+test('validator warns, and never refuses, on a harness icon the host would not show', (t) => {
+  const { write, check } = pluginFolder(t);
+  write('run');
+  write('icon.svg', '<?xml version="1.0"?>\n<svg xmlns="http://www.w3.org/2000/svg"/>');
+  write('art/icon.png', pngHeader(64, 64));
+  write('huge.svg', `<svg>${' '.repeat(128 * 1024)}</svg>`);
+  write('wide.png', pngHeader(1025, 64));
+  write('fake.png', '<svg/>');
+  write('fake.svg', 'not an image');
+  write('icon.gif', 'GIF89a');
+  write('.hidden/icon.svg', '<svg/>');
+  const harness = (icon) =>
+    check({ runtime: 'process', harness: { api: 1, id: 'memo', name: 'Memo', driver: { default: 'run' }, icon } });
+
+  for (const icon of [undefined, 'icon.svg', './art/icon.png']) {
+    const res = harness(icon);
+    assert.equal(res.ok, true, JSON.stringify(res.errors));
+    assert.deepEqual(res.warnings, [], `${icon}`);
+  }
+  for (const icon of [
+    7, 'missing.svg', '../icon.svg', '/icon.svg', 'C:/icon.svg', 'art\\icon.png', '.hidden/icon.svg',
+    'huge.svg', 'wide.png', 'fake.png', 'fake.svg', 'icon.gif',
+  ]) {
+    const res = harness(icon);
+    assert.equal(res.ok, true, `${icon}: ${JSON.stringify(res.errors)}`);
+    assert.ok(res.warnings.some((w) => w.includes('harness.icon')), `${icon}: ${JSON.stringify(res.warnings)}`);
+  }
+});
+
+test('validator holds a command entry to the object form the host reads', (t) => {
+  const { write, check } = pluginFolder(t);
+  write('run');
+  const entry = (value) => check({ runtime: 'process', entry: value });
+  const all = { command: 'run', windows: { command: 'run' }, macos: { command: 'run' }, linux: { command: 'run' } };
+  assert.equal(entry(all).ok, true, JSON.stringify(entry(all).errors));
+
+  const refused = (value, why) => {
+    const res = entry(value);
+    assert.ok(res.errors.some((e) => e.includes(why)), `${why}: ${JSON.stringify(res.errors)}`);
+  };
+  refused({ windows: { command: 'run' }, macos: { command: 'run' }, linux: { command: 'run' } }, "names no command");
+  refused({ command: 'run', linux: 'run' }, "entry for linux names no command");
+  refused({ command: 'run', macos: { args: [] } }, "entry for macos names no command");
+  refused({ command: 'run', freebsd: { command: 'run' } }, "has 'freebsd'");
+  refused({ command: 'run', args: [1] }, 'args');
+});
+
+test('validator checks requires on a marketplace entry', (t) => {
+  const { dir, write } = pluginFolder(t);
+  write('memo/openremote.json', JSON.stringify({ api: 1, name: 'memo', runtime: 'content', requires: ['turn_hooks'] }));
+  const check = (openremote) => {
+    write(
+      'marketplace.json',
+      JSON.stringify({ name: 'm', plugins: [{ name: 'memo', source: './memo', metadata: { openremote } }] }),
+    );
+    return validateMarketplaceFile(join(dir, 'marketplace.json'));
+  };
+  const mirrored = check({ requires: ['turn_hooks'] });
+  assert.equal(mirrored.ok, true, JSON.stringify(mirrored.errors));
+  assert.deepEqual(mirrored.warnings, []);
+  assert.ok(check({}).warnings.some((w) => w.includes('turn_hooks') && w.includes('metadata.openremote.requires')));
+  assert.ok(check({ requires: 'turn_hooks' }).errors.some((e) => e.includes("'requires'")));
+  assert.ok(check({ requires: ['time_travel'] }).errors.some((e) => e.includes('newer RMA') && e.includes('time_travel')));
+});
+
+test('schemas describe requires and the harness icon', () => {
+  const load = (name) => JSON.parse(readFileSync(join(ROOT, 'schemas', name), 'utf8'));
+  const manifest = load('openremote.schema.json');
+  assert.equal(manifest.properties.requires.items.type, 'string');
+  assert.ok(manifest.properties.harness.properties.icon);
+  assert.equal(manifest.$defs.platformCommand.type, 'object');
+  const entry = load('marketplace.schema.json').properties.plugins.items.properties;
+  assert.equal(entry.metadata.properties.openremote.properties.requires.items.type, 'string');
+});
+
+test('every build script remaps local paths and builds into the per-platform folders', (t) => {
+  const tmp = mkdtempSync(join(tmpdir(), 'rma-sdk-build-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const scripts = ['03-process-workspace-inspector', '04-wasm-json-tools', '05-harness-minimal', '11-process-turn-memory']
+    .map((ex) => join(ROOT, 'examples', ex, 'build.sh'));
+  for (const template of ['process-tools', 'process-fullstack', 'process-hooks', 'wasm-tools', 'harness']) {
+    scripts.push(join(scaffoldProject(template, `demo-${template}`, tmp).outDir, 'build.sh'));
+  }
+  for (const script of scripts) {
+    const text = readFileSync(script, 'utf8');
+    for (const need of ['--remap-path-prefix', 'CARGO_HOME', 'RUSTUP_HOME', 'CARGO_TARGET_DIR']) {
+      assert.ok(text.includes(need), `${script} lacks ${need}`);
+    }
+    if (!script.includes('wasm')) {
+      for (const need of ['bin/windows-x64', 'bin/linux-x64', 'bin/macos', 'lipo']) {
+        assert.ok(text.includes(need), `${script} lacks ${need}`);
+      }
+    }
+  }
+});
+
+test('manifests with programs name the per-platform layout', (t) => {
+  const tmp = mkdtempSync(join(tmpdir(), 'rma-sdk-layout-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const dirs = ['03-process-workspace-inspector', '05-harness-minimal', '11-process-turn-memory']
+    .map((ex) => join(ROOT, 'examples', ex));
+  for (const template of ['process-tools', 'process-hooks', 'harness']) {
+    dirs.push(scaffoldProject(template, `demo-${template}`, tmp).outDir);
+  }
+  for (const dir of dirs) {
+    const m = JSON.parse(readFileSync(join(dir, 'openremote.json'), 'utf8'));
+    const paths = m.harness
+      ? m.harness.driver
+      : { default: m.entry.command, windows: m.entry.windows?.command, macos: m.entry.macos?.command, linux: m.entry.linux?.command };
+    const name = paths.default.slice('bin/'.length);
+    assert.equal(paths.default, `bin/${name}`, dir);
+    assert.equal(paths.windows, `bin/windows-x64/${name}.exe`, dir);
+    assert.equal(paths.linux, `bin/linux-x64/${name}`, dir);
+    assert.equal(paths.macos, `bin/macos/${name}`, dir);
+  }
+});
+
+test('committed binaries carry no path from the computer that built them', () => {
+  const files = [
+    '03-process-workspace-inspector/bin/windows-x64/workspace-inspector.exe',
+    '04-wasm-json-tools/tool.wasm',
+    '05-harness-minimal/bin/windows-x64/minimal-harness-driver.exe',
+    '11-process-turn-memory/bin/windows-x64/turn-memory.exe',
+  ];
+  for (const file of files) {
+    const text = readFileSync(join(ROOT, 'examples', file)).toString('latin1');
+    const found = text.match(/(?<![A-Za-z])[A-Za-z]:[\\/](?:Users|rust-target)[\\/]|\/home\/[a-z]|\/Users\/[A-Za-z]/);
+    assert.equal(found, null, `${file}: ${found && text.slice(found.index, found.index + 80)}`);
+  }
 });

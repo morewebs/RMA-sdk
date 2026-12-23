@@ -15,6 +15,9 @@ export const VALID_VIEW_PLACES = new Set(['sidebar', 'machines', 'settings']);
 export const VALID_CONTRIBUTION_KEYS = new Set(['tools', 'composer_inputs', 'views', 'settings', 'hooks']);
 export const VALID_HOOKS = new Set(['turn_start', 'turn_end']);
 export const VALID_SETTING_TYPES = new Set(['string', 'secret', 'boolean', 'number', 'enum']);
+// Feature words a plugin's "requires" may name. The daemon refuses any other.
+export const KNOWN_REQUIRES = new Set(['turn_hooks', 'harness_icon']);
+export const MAX_HARNESS_ICON_BYTES = 128 * 1024;
 export const KNOWN_ICONS = new Set([
   'microphone', 'waveform', 'translate', 'sparkle', 'magicwand', 'notepencil',
   'notebook', 'bookopen', 'listchecks', 'chatcircle', 'camera', 'image',
@@ -109,6 +112,69 @@ function checkIcon(icon, label, errors, warnings) {
   }
 }
 
+// `requires` in openremote.json, mirrored as metadata.openremote.requires in a catalog.
+function checkRequires(requires, label, errors) {
+  if (requires === undefined) return;
+  if (!Array.isArray(requires) || requires.some((w) => typeof w !== 'string')) {
+    errors.push(`${label}'requires' must be a list of feature words`);
+    return;
+  }
+  const unknown = requires.filter((w) => !KNOWN_REQUIRES.has(w)).map((w) => `'${w}'`);
+  if (unknown.length > 0) {
+    errors.push(`${label}needs a newer RMA: it requires ${unknown.join(', ')} (known here: ${[...KNOWN_REQUIRES].join(', ')})`);
+  }
+}
+
+// The daemon never refuses a harness over its mark: one it can't use is
+// replaced by the generic mark, so everything here is a warning.
+function checkHarnessIcon(dir, icon, warnings) {
+  if (icon === undefined) return;
+  const warn = (why) => warnings.push(`harness.icon ${JSON.stringify(icon)} ${why}; RMA shows the generic mark instead`);
+  if (typeof icon !== 'string' || !(icon.endsWith('.svg') || icon.endsWith('.png'))) {
+    return warn('must be the path of an .svg or .png file');
+  }
+  const relative = icon.startsWith('./') ? icon.slice(2) : icon;
+  const hidden = relative.split('/').some((part) => part.startsWith('.') || part.endsWith('.') || part.endsWith(' '));
+  if (icon.startsWith(ROOT_VAR) || !isRelativeInside(relative) || hidden) {
+    return warn('must be a relative path inside the plugin folder, with no hidden parts');
+  }
+  const path = checkConfinedFile(dir, relative, 'it', []);
+  if (!path) return warn('is not a file inside the plugin folder');
+  const size = statSync(path).size;
+  if (size > MAX_HARNESS_ICON_BYTES) return warn(`is ${size} bytes (max ${MAX_HARNESS_ICON_BYTES})`);
+  const bytes = readFileSync(path);
+  if (icon.endsWith('.svg')) {
+    const text = bytes.toString('utf8').trimStart();
+    if (!text.startsWith('<') || !text.includes('<svg')) warn('is not an SVG image');
+  } else {
+    const dims = readPngDimensions(bytes);
+    if (!dims || dims.width < 1 || dims.height < 1 || dims.width > 1024 || dims.height > 1024) {
+      warn('is not a PNG of at most 1024x1024');
+    }
+  }
+}
+
+// The daemon's shape for a command entry: a top-level command, and per-system
+// overrides that are objects with a command of their own.
+function checkCommandEntry(entry, errors) {
+  const commandOf = (value, at) => {
+    if (typeof value?.command !== 'string' || !value.command.trim()) {
+      errors.push(`${at} names no command`);
+    } else if (value.args != null && (!Array.isArray(value.args) || value.args.some((a) => typeof a !== 'string'))) {
+      errors.push(`${at}'s args must be a list of strings`);
+    }
+  };
+  for (const key of Object.keys(entry)) {
+    if (!['command', 'args', 'windows', 'macos', 'linux'].includes(key)) {
+      errors.push(`process entry has '${key}'; an entry takes command, args, and per-system windows, macos or linux`);
+    }
+  }
+  commandOf(entry, 'process entry');
+  for (const system of ['windows', 'macos', 'linux']) {
+    if (entry[system] !== undefined) commandOf(entry[system], `process entry for ${system}`);
+  }
+}
+
 export function validatePluginDir(pluginDir, options = {}) {
   const dir = resolve(pluginDir);
   const errors = [];
@@ -169,6 +235,8 @@ export function validatePluginDir(pluginDir, options = {}) {
   if (manifest.api !== 1) {
     errors.push(`openremote.json 'api' must be 1 (got ${JSON.stringify(manifest.api)})`);
   }
+
+  checkRequires(manifest.requires, 'openremote.json ', errors);
 
   const name = manifest.name ?? claudeManifest?.name ?? null;
   info.name = name;
@@ -239,10 +307,10 @@ export function validatePluginDir(pluginDir, options = {}) {
     if (runtime !== 'process') {
       errors.push("Object form 'entry' is only allowed for runtime 'process'");
     } else {
-      const resolved = resolveProcessEntry(dir, manifest);
-      if (!resolved?.command) {
-        errors.push("process 'entry' must declare 'command'");
-      } else {
+      const before = errors.length;
+      checkCommandEntry(manifest.entry, errors);
+      if (errors.length === before) {
+        const resolved = resolveProcessEntry(dir, manifest);
         checkConfinedFile(dir, resolved.command, `entry (${currentPlatformKey()})`, errors, {
           allowMissingBuild,
           warnings,
@@ -312,6 +380,9 @@ export function validatePluginDir(pluginDir, options = {}) {
     if (!Array.isArray(hooks) || hooks.some((h) => typeof h !== 'string')) {
       errors.push('contributes.hooks must be a list of hook names');
     } else {
+      if (hooks.length > 0 && !(Array.isArray(manifest.requires) && manifest.requires.includes('turn_hooks'))) {
+        warnings.push('contributes.hooks without "requires": ["turn_hooks"]; name it so a catalog can say this needs a newer RMA');
+      }
       if (hooks.length > 0 && runtime !== 'process') {
         errors.push('only a process plugin can declare contributes.hooks');
       }
@@ -449,6 +520,7 @@ export function validatePluginDir(pluginDir, options = {}) {
         warnings,
       });
     }
+    checkHarnessIcon(dir, h.icon, warnings);
     if (h.settings !== undefined && h.settings !== null && h.settings !== 'live') {
       errors.push(`harness.settings must be "live" or omitted (got ${JSON.stringify(h.settings)})`);
     }
@@ -486,6 +558,15 @@ function readPngDimensions(buf) {
   return { width: buf.readUInt32BE(16), height: buf.readUInt32BE(20) };
 }
 
+function readRequires(pluginDir) {
+  try {
+    const { requires } = JSON.parse(readFileSync(join(pluginDir, 'openremote.json'), 'utf8'));
+    return Array.isArray(requires) ? requires : [];
+  } catch {
+    return [];
+  }
+}
+
 export function validateMarketplaceFile(filePath, options = {}) {
   const full = resolve(filePath);
   const errors = [];
@@ -515,6 +596,8 @@ export function validateMarketplaceFile(filePath, options = {}) {
   for (const [i, entry] of catalog.plugins.entries()) {
     if (!entry?.name) errors.push(`plugins[${i}] missing name`);
     if (!entry?.source) errors.push(`plugins[${i}] missing source`);
+    const requires = entry?.metadata?.openremote?.requires;
+    checkRequires(requires, `plugins[${i}] metadata.openremote `, errors);
     const iconRel = entry?.metadata?.openremote?.icon;
     if (iconRel) {
       const iconPath = checkConfinedFile(marketRoot, iconRel, `plugins[${i}] icon`, errors);
@@ -539,6 +622,11 @@ export function validateMarketplaceFile(filePath, options = {}) {
         const res = validatePluginDir(pluginDir, options);
         for (const err of res.errors) errors.push(`${entry.name}: ${err}`);
         for (const w of res.warnings) warnings.push(`${entry.name}: ${w}`);
+        const mirrored = Array.isArray(requires) ? requires : [];
+        const missing = readRequires(pluginDir).filter((w) => !mirrored.includes(w));
+        if (missing.length > 0) {
+          warnings.push(`${entry.name}: the plugin requires ${missing.join(', ')}; mirror it in metadata.openremote.requires`);
+        }
       } else {
         errors.push(`plugins[${i}] relative source '${entry.source}' does not exist at ${pluginDir}`);
       }

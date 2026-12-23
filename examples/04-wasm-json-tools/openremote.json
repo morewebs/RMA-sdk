@@ -1,7 +1,7 @@
 {
   "api": 1,
   "name": "json-tools",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Sandboxed WebAssembly tools for formatting JSON and generating URL slugs.",
   "runtime": "wasm",
   "entry": "tool.wasm",

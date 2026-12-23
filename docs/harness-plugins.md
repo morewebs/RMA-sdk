@@ -25,10 +25,11 @@ Declare the harness in the top-level `harness` block (`contributes.harnesses` is
     "api": 1,
     "id": "my-agent",
     "name": "My Agent",
+    "icon": "icon.svg",
     "driver": {
       "windows": "bin/windows-x64/my-agent-driver.exe",
-      "macos": "bin/my-agent-driver",
-      "linux": "bin/my-agent-driver",
+      "macos": "bin/macos/my-agent-driver",
+      "linux": "bin/linux-x64/my-agent-driver",
       "default": "bin/my-agent-driver"
     },
     "args": [],
@@ -55,11 +56,22 @@ Declare the harness in the top-level `harness` block (`contributes.harnesses` is
 Key manifest rules:
 - `harness.id` cannot collide with built-in IDs (`claude`, `codex`, `grok`, `pi`, `opencode`, `agy`) or `stage`.
 - `harness.driver` supports `windows`/`win32`, `macos`/`darwin`, `linux`, `default` - all confined relative paths inside the plugin folder.
+- Ship the drivers in the [per-platform layout](marketplaces-and-testing.md#shipping-per-platform-binaries).
 - Unlike `process` tool plugins, a harness driver **inherits the user's full environment** (no daemon token or Cloud secrets).
 - `settings`: only `"live"` is valid (any other non-null value is refused at install). Without `"live"`, RMA stores model/effort changes and restarts an idle driver onto them.
 - `steers_mid_turn: true` implies `one_prompt_at_a_time: false`; setting both to `true` is refused.
 - `mcp: true` forwards user MCP servers in `spawn.mcp_servers` and `spawn.allowed_tools`. Adding top-level `powers: ["agent_tools"]` also hands the driver RMA's per-chat `openremote` MCP server (browser, team, plugin tools); adding `"read_chats"` adds pre-approved `mcp__openremote__agents_*` read tools.
 - One plugin may carry BOTH a `harness` block AND an `entry` + `contributes.tools`!
+
+## Icon
+
+`harness.icon` is the plugin's own mark, shown wherever the console shows the harness mark.
+
+- A relative path inside the plugin folder to an `.svg` or `.png` file (lowercase extension), with no hidden or `..` parts.
+- At most **128 KiB**. A PNG is at most **1024 x 1024 px**.
+- Shown as an image, never as inline markup, so a script inside an SVG cannot run. Draw it so it reads on both light and dark backgrounds: the image cannot pick up the console's text color.
+- A missing or invalid icon falls back to the generic mark. It never breaks the harness, so `rma-sdk validate` only warns about it.
+- It is cosmetic: do not add `harness_icon` to [`requires`](manifest-reference.md#requires) just to have one.
 
 ## CLI Invocation Modes
 

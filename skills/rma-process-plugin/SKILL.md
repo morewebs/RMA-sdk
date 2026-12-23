@@ -13,10 +13,10 @@ Ship a real compiled executable inside the plugin folder (Rust with `packages/pl
 
 Configure `openremote.json`:
 - `"api": 1`, `"runtime": "process"`.
-- `"entry"` with per-OS confined paths (`command`, `args`, `windows`, `macos`, `linux`).
+- `"entry"` with per-OS confined paths: `"command": "bin/<name>"` plus `windows` (`bin/windows-x64/<name>.exe`), `macos` (`bin/macos/<name>`) and `linux` (`bin/linux-x64/<name>`), each an object `{"command": ...}`.
 - `"powers"`: include `"run_programs"` and `"agent_tools"` when offering tools; add `"read_chats"` only if calling `chats/list` or `chats/read`; add `"network"` honestly if reaching the internet.
 - `"contributes.tools"`: up to 16 tools (`snake_case`, `input_schema` with `"type": "object"`, <= 4,096 bytes, `read_only`, `timeout_secs` 1..600).
-- Optional turn hooks: `"contributes.hooks": ["turn_start", "turn_end"]` (process only, needs `entry`, implies `read_chats`).
+- Optional turn hooks: `"contributes.hooks": ["turn_start", "turn_end"]` (process only, needs `entry`, implies `read_chats`), with `"requires": ["turn_hooks"]`.
 - Optional full-stack UI: add `"contributes.views"` (`place: "sidebar"`) and/or `"contributes.composer_inputs"` (each button MUST declare its own relative `entry` HTML/JS file).
 
 ## 2. Implement the JSON-RPC 2.0 Stdio Protocol (v1)
@@ -41,6 +41,6 @@ Process plugins run unsandboxed as the user under a scrubbed environment (`OPENR
 
 ## 4. Build & Verify Before Finishing
 
-1. Compile and stage the OS binary into the path declared in `openremote.json` (plus commit/document `build.sh`).
+1. Compile and stage the OS binary into the path declared in `openremote.json` with a `build.sh` that remaps local paths (as `rma-sdk init` writes it); check with `grep -a` that no user path is in the binary. Bump `version` with every shipped change, or nobody is offered the update.
 2. Run `node cli/rma-sdk.mjs validate <plugin-dir>` and confirm `[PASS]`.
 3. Run `node cli/rma-sdk.mjs smoke-process <plugin-dir> --tool <tool_name> [--args '<json>'] [--ui <req_name>] [--turn-start <message>] [--turn-end <reply>]` and confirm `[PASS]` (verifies scrubbed env, `initialize`, stdout JSON hygiene, tool/UI replies, and clean exit on stdin EOF).
