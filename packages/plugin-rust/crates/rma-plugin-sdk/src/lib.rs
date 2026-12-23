@@ -15,9 +15,12 @@
 //! tool call. Hand slow work to a thread of your own and return. The tool hooks
 //! are the most sensitive to this: the agent waits for each, 6 seconds at most.
 //!
-//! For the same reason `call/cancelled` is ignored: it is read only once the
-//! call it names has returned. RMA drops the late answer, so keep a tool's work
-//! inside its `timeout_secs`.
+//! For the same reason `call/cancelled` cannot stop a call that is running: the
+//! handler is not told, and RMA drops the late answer, so keep a tool's work
+//! inside its `timeout_secs`. A call that waits while a handler is in
+//! [`Host::call`] is dropped if its cancel arrives in that time: it is not run
+//! and not answered. Otherwise a waiting call still runs, because its cancel is
+//! read after it.
 
 use std::collections::VecDeque;
 use std::io::{self, BufRead, Write};
@@ -324,6 +327,14 @@ impl<'a, R: BufRead, W: Write> Host<'a, R, W> {
                     return Err(RpcError { code, message });
                 }
                 return Ok(msg.get("result").cloned().unwrap_or(Value::Null));
+            }
+            if msg.get("method").and_then(Value::as_str) == Some("call/cancelled") {
+                let cancelled = msg.pointer("/params/id");
+                self.pending_inbound.retain(|m| {
+                    m.get("method").and_then(Value::as_str) != Some("tools/call")
+                        || m.get("id") != cancelled
+                });
+                continue;
             }
             self.pending_inbound.push_back(msg);
         }
@@ -900,24 +911,54 @@ mod tests {
         assert_eq!(call.output, "");
     }
 
-    #[test]
-    fn a_cancelled_call_is_ignored_between_calls_and_during_a_host_call() {
-        struct Lister;
-        impl PluginHandler for Lister {
-            fn on_tool_call<R: BufRead, W: Write>(
-                &mut self,
-                _call: ToolCall,
-                host: &mut Host<'_, R, W>,
-            ) -> Result<ToolResult, RpcError> {
-                Ok(ToolResult::text(host.chats_list()?.to_string()))
-            }
+    #[derive(Default)]
+    struct Lister {
+        runs: usize,
+    }
+
+    impl PluginHandler for Lister {
+        fn on_tool_call<R: BufRead, W: Write>(
+            &mut self,
+            _call: ToolCall,
+            host: &mut Host<'_, R, W>,
+        ) -> Result<ToolResult, RpcError> {
+            self.runs += 1;
+            Ok(ToolResult::text(host.chats_list()?.to_string()))
         }
+    }
+
+    #[test]
+    fn a_call_cancelled_while_it_waits_is_neither_run_nor_answered() {
+        let call = json!({ "name": "list", "chat": { "id": "c1" } });
+        let mut plugin = Lister::default();
+        let replies = run(
+            &mut plugin,
+            &[
+                hook(1, "tools/call", call.clone()),
+                hook(2, "tools/call", call.clone()),
+                hook(3, "tools/call", call),
+                json!({ "jsonrpc": "2.0", "method": "call/cancelled", "params": { "id": 2 } }),
+                json!({ "jsonrpc": "2.0", "id": "plugin-1", "result": [] }),
+                json!({ "jsonrpc": "2.0", "id": "plugin-2", "result": [] }),
+            ],
+        );
+        let answered: Vec<&Value> = replies
+            .iter()
+            .filter(|r| r.get("method").is_none())
+            .map(|r| &r["id"])
+            .collect();
+        assert_eq!(answered, [&json!(1), &json!(3)]);
+        assert_eq!(plugin.runs, 2);
+    }
+
+    #[test]
+    fn a_running_call_still_answers_when_it_is_cancelled() {
         let call = json!({ "name": "list", "chat": { "id": "c1" } });
         let cancelled =
             json!({ "jsonrpc": "2.0", "method": "call/cancelled", "params": { "id": 1 } });
         let answer = |id: &str| json!({ "jsonrpc": "2.0", "id": id, "result": id });
         let replies = run(
-            &mut Lister,
+            &mut Lister::default(),
             &[
                 hook(1, "tools/call", call.clone()),
                 cancelled.clone(),

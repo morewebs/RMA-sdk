@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join, relative, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { PassThrough } from 'node:stream';
 import { spawn, spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
@@ -264,11 +264,17 @@ test('Node process plugin helper aborts a cancelled call and skips one still wai
 
 test('process smoke warns of a hook context RMA would cut', async (t) => {
   const { dir, write } = pluginFolder(t);
+  let node = relative(dir, process.execPath);
+  // No relative path leads to another drive on Windows, so bring Node here.
+  if (isAbsolute(node)) {
+    node = basename(process.execPath);
+    copyFileSync(process.execPath, join(dir, node));
+  }
   write('openremote.json', JSON.stringify({
     api: 1,
     name: 'memo',
     runtime: 'process',
-    entry: { command: relative(dir, process.execPath), args: ['plugin.mjs'] },
+    entry: { command: node, args: ['plugin.mjs'] },
     contributes: { hooks: ['session_start', 'tool_end'] },
   }));
   const helper = pathToFileURL(join(ROOT, 'packages', 'plugin-process-node', 'index.mjs')).href;

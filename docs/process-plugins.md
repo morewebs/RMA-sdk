@@ -90,7 +90,7 @@ When nobody waits for the call any more (the user pressed Stop, or it timed out)
 ```
 Stop the work. An answer that still comes is ignored. A program that does not know the notification can ignore it. It is sent for `tools/call` only.
 - The Node helper gives each tool handler an `AbortSignal` as its fourth argument, `(args, params, ctx, signal)`, to pass on to `fetch`, `spawn` and the like. A call cancelled before its handler began is not run.
-- `rma-plugin-sdk` ignores it: its loop reads one line at a time, so the notification is read only after the call has returned. Keep the work inside `timeout_secs`.
+- `rma-plugin-sdk` handles one request at a time and does not tell a running handler, so keep the work inside `timeout_secs`. A call that waits while a handler is in a `chats/*` call is dropped, not run and not answered, if its cancel arrives in that time. Otherwise a waiting call still runs, because its cancel is read after it.
 
 ### 4. `ui/request` (RMA -> Plugin, 60s timeout)
 Triggered when your sidebar view or composer button calls `window.openremote.program.request(name, params)` (routed through `POST /plugins/{id}/request`):
