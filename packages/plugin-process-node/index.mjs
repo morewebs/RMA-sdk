@@ -31,6 +31,7 @@ export function startProcessPlugin(options = {}) {
   let currentSettings = {};
   let nextHostReqId = 1;
   const pendingHost = new Map();
+  const calls = new Map();
 
   function writeLine(obj) {
     output.write(`${JSON.stringify(obj)}\n`);
@@ -110,6 +111,9 @@ export function startProcessPlugin(options = {}) {
       }
 
       if (method === 'tools/call') {
+        const { signal } = calls.get(id);
+        // Cancelled while it waited behind another call: nobody wants it run.
+        if (signal.aborted) return;
         const name = String(params.name ?? '');
         const handler = tools[name];
         if (!handler) {
@@ -120,7 +124,7 @@ export function startProcessPlugin(options = {}) {
           });
           return;
         }
-        const out = await handler(params.arguments ?? {}, params, context);
+        const out = await handler(params.arguments ?? {}, params, context, signal);
         const result = typeof out === 'string' ? textResult(out) : out;
         writeLine({ jsonrpc: '2.0', id, result });
         return;
@@ -173,6 +177,8 @@ export function startProcessPlugin(options = {}) {
         id,
         error: { code: -32000, message: String(err?.message ?? err) },
       });
+    } finally {
+      if (method === 'tools/call') calls.delete(id);
     }
   }
 
@@ -189,6 +195,14 @@ export function startProcessPlugin(options = {}) {
         parsed = JSON.parse(trimmed);
       } catch {
         return;
+      }
+      // Read at once, not in turn: the call it names is what the turn waits for.
+      if (parsed.method === 'call/cancelled') {
+        calls.get(parsed.params?.id)?.abort();
+        return;
+      }
+      if (parsed.method === 'tools/call' && parsed.id !== undefined) {
+        calls.set(parsed.id, new AbortController());
       }
       // Run inbound messages concurrently so a tool call that calls `chats/*`
       // can receive the daemon's JSON-RPC reply without deadlocking.

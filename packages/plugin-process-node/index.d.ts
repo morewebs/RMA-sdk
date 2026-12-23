@@ -71,7 +71,7 @@ export interface ToolStartParams {
     /** The App's own name for the tool. */
     name: string;
     kind: 'shell' | 'read' | 'search' | 'fetch' | 'edit' | 'mcp' | 'other';
-    /** The App's own arguments, with `command`, `path`, `url` or `pattern` under those names. */
+    /** The App's own arguments, with `command`, `path`, `url` or `pattern` under those names when the call has one. */
     input: Record<string, unknown>;
     /** Set when a subagent makes the call. */
     agent?: { id?: string; type?: string };
@@ -79,9 +79,10 @@ export interface ToolStartParams {
 }
 
 export interface ToolEndParams extends ToolStartParams {
+  /** The result's text, `""` when the App gave none. */
   output: string;
   is_error: boolean;
-  /** Whether the App takes other words in the output's place. */
+  /** Whether the App takes other words in the output's place. False for a result with more than text, such as a picture. */
   can_replace: boolean;
 }
 
@@ -125,6 +126,8 @@ export type ToolHandler = (
   args: Record<string, unknown>,
   params: ToolCallParams,
   ctx: ProcessPluginContext,
+  /** Aborted when nobody waits for the call any more: the user pressed Stop, or it timed out. */
+  signal: AbortSignal,
 ) => Promise<ToolCallResult | string> | ToolCallResult | string;
 
 export type UiRequestHandler = (

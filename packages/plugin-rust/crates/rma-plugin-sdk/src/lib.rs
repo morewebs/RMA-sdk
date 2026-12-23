@@ -14,11 +14,15 @@
 //! [`PluginHandler::on_turn_start`] (RMA waits 8 seconds for it) as well as any
 //! tool call. Hand slow work to a thread of your own and return. The tool hooks
 //! are the most sensitive to this: the agent waits for each, 6 seconds at most.
+//!
+//! For the same reason `call/cancelled` is ignored: it is read only once the
+//! call it names has returned. RMA drops the late answer, so keep a tool's work
+//! inside its `timeout_secs`.
 
 use std::collections::VecDeque;
 use std::io::{self, BufRead, Write};
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{json, Map, Value};
 
 pub const PROTOCOL_VERSION: u64 = 1;
@@ -131,7 +135,7 @@ pub struct AppTool {
     /// `shell`, `read`, `search`, `fetch`, `edit`, `mcp` or `other`.
     pub kind: String,
     /// The App's own arguments, with `command`, `path`, `url` or `pattern`
-    /// under those names.
+    /// under those names when the call has one.
     #[serde(default)]
     pub input: Value,
     /// Set when a subagent makes the call: its `id` and `type`.
@@ -156,10 +160,17 @@ pub struct ToolEnd {
     pub turn: u64,
     pub call: String,
     pub tool: AppTool,
+    /// The result's text, empty when the App gave none.
+    #[serde(deserialize_with = "null_as_empty")]
     pub output: String,
     pub is_error: bool,
-    /// Whether the App takes other words in the output's place.
+    /// Whether the App takes other words in the output's place. False for a
+    /// result with more than text, such as a picture.
     pub can_replace: bool,
+}
+
+fn null_as_empty<'de, D: Deserializer<'de>>(value: D) -> Result<String, D::Error> {
+    Ok(Option::deserialize(value)?.unwrap_or_default())
 }
 
 /// What the agent reads of a finished tool call.
@@ -879,6 +890,47 @@ mod tests {
             "is_error": false,
             "can_replace": true
         })
+    }
+
+    #[test]
+    fn a_tool_output_of_null_reads_as_empty() {
+        let mut params = tool_params();
+        params["output"] = Value::Null;
+        let call: ToolEnd = serde_json::from_value(params).unwrap();
+        assert_eq!(call.output, "");
+    }
+
+    #[test]
+    fn a_cancelled_call_is_ignored_between_calls_and_during_a_host_call() {
+        struct Lister;
+        impl PluginHandler for Lister {
+            fn on_tool_call<R: BufRead, W: Write>(
+                &mut self,
+                _call: ToolCall,
+                host: &mut Host<'_, R, W>,
+            ) -> Result<ToolResult, RpcError> {
+                Ok(ToolResult::text(host.chats_list()?.to_string()))
+            }
+        }
+        let call = json!({ "name": "list", "chat": { "id": "c1" } });
+        let cancelled =
+            json!({ "jsonrpc": "2.0", "method": "call/cancelled", "params": { "id": 1 } });
+        let answer = |id: &str| json!({ "jsonrpc": "2.0", "id": id, "result": id });
+        let replies = run(
+            &mut Lister,
+            &[
+                hook(1, "tools/call", call.clone()),
+                cancelled.clone(),
+                answer("plugin-1"),
+                cancelled,
+                hook(2, "tools/call", call),
+                answer("plugin-2"),
+            ],
+        );
+        assert_eq!(replies.len(), 4);
+        assert_eq!(replies[1]["id"], 1);
+        assert_eq!(replies[3]["id"], 2);
+        assert_eq!(replies[3]["result"]["content"][0]["text"], "\"plugin-2\"");
     }
 
     #[test]

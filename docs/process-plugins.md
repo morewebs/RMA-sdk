@@ -84,6 +84,14 @@ Reply with an MCP tool result (`text` and/or base64 `image` content items):
 ```
 Use `"isError": true` for tool-level errors the agent should recover from, or a JSON-RPC `error` (`-32601`, `-32602`, `-32000`) for protocol/internal failures.
 
+When nobody waits for the call any more (the user pressed Stop, or it timed out), RMA sends a notification with the call's `id`:
+```json
+{"jsonrpc":"2.0","method":"call/cancelled","params":{"id":7}}
+```
+Stop the work. An answer that still comes is ignored. A program that does not know the notification can ignore it. It is sent for `tools/call` only.
+- The Node helper gives each tool handler an `AbortSignal` as its fourth argument, `(args, params, ctx, signal)`, to pass on to `fetch`, `spawn` and the like. A call cancelled before its handler began is not run.
+- `rma-plugin-sdk` ignores it: its loop reads one line at a time, so the notification is read only after the call has returned. Keep the work inside `timeout_secs`.
+
 ### 4. `ui/request` (RMA -> Plugin, 60s timeout)
 Triggered when your sidebar view or composer button calls `window.openremote.program.request(name, params)` (routed through `POST /plugins/{id}/request`):
 ```json
@@ -174,7 +182,7 @@ A `process` plugin can also hear of each tool the agent uses, stop a call, and c
 "contributes": { "hooks": ["session_start", "tool_start", "tool_end"] }
 ```
 
-They work in Claude Code, Codex, OpenCode, Pi (0.99 or later) and Grok. Antigravity does not give its hooks a tool's result, and Codex on a ChatGPT plan takes none, so neither sends them. Declaring one implies `read_chats`. A chat that is already open gets them with its next message.
+All three are sent only in Claude Code, Codex (not on a ChatGPT plan), Grok, OpenCode and Pi (0.99 or later). No other App sends them, `session_start` included. Declaring one implies `read_chats`. A chat that is already open gets them with its next message.
 
 A hook can only stop a call. It can never approve one: a call you say nothing about still asks the user whatever it would have asked.
 
@@ -185,7 +193,10 @@ Sent once per conversation, before the message that is first to go to it:
   "chat":{"id":"uuid","workspace":"/repo","harness":"claude","model":null},"source":"startup"
 }}
 ```
-`source` is `startup`, `resume` (the chat was there before the plugin, or before RMA restarted), `clear` or `compact`. Reply `{"context":"..."}` or `{}`. The text travels with that message as `turn_start` context does, with the same limits. After a compaction in the middle of a turn it goes with the next tool result instead.
+`source` is `startup`, `resume` (the chat was there before the plugin, or before RMA restarted), `clear` or `compact`. Reply `{"context":"..."}` or `{}`. The text travels with that message as `turn_start` context does, with the same limits.
+- It counts as delivered once the App took the message. If the user stops it first, you are asked again with the next one.
+- A message your plugin sends itself (`chats/start`, `chats/prompt`) does not ask it. You are asked with the next message you did not send.
+- After a compaction in the middle of a turn, the text goes with the next tool result when a plugin on the chat declares `tool_end`, and otherwise with the next message. It never goes into a subagent's result.
 
 ### `chat/tool_start` (RMA -> Plugin, 6s)
 ```json
@@ -195,16 +206,19 @@ Sent once per conversation, before the message that is first to go to it:
   "tool":{"name":"exec_command","kind":"shell","input":{"command":"npm test"}}
 }}
 ```
-`name` is the App's own. `kind` is the same in every App: `shell`, `read`, `search`, `fetch`, `edit`, `mcp` or `other`. `input` is what the App sent, with `command`, `path`, `url` and `pattern` always under those names. `tool.agent` (`{"id","type"}`) is set for a subagent's call. Reply `{"deny":"why"}` to stop the call, and the agent reads your reason, or `{}`.
+`name` is the App's own. `kind` is the same in every App: `shell`, `read`, `search`, `fetch`, `edit`, `mcp` or `other`. `input` is what the App sent, with `command`, `path`, `url` and `pattern` under those names. A field is there only when the App's call has one: `path` for a `read` or `edit` that names one file, `command` for `shell`, and so on. `apply_patch` names its files inside the patch text, so a rule on `path` alone misses them. `tool.agent` (`{"id","type"}`) is set for a subagent's call. Reply `{"deny":"why"}` to stop the call, and the agent reads your reason, or `{}`.
 
 ### `chat/tool_end` (RMA -> Plugin, 6s)
-The same, with `"output":"..."`, `"is_error":false` and `"can_replace":true`. Reply with any of:
-- `{"output":"..."}`: the agent reads this in the output's place. Ignored when `can_replace` is `false` (Claude Code's failed calls, for one). The chat still shows the user what the tool really said.
-- `{"context":"..."}`: the agent reads this beside the output, at most 4,000 characters.
+The same, with `"output":"..."`, `"is_error":false` and `"can_replace":true`. `output` is always a string, `""` when the App gave none. `can_replace` is `false` for a result with anything other than text, such as a picture, and `output` then holds only its text parts. Reply with any of:
+- `{"output":"..."}`: the agent reads this in the output's place. Ignored when `can_replace` is `false` (Claude Code's failed calls, for one).
+- `{"context":"..."}`: the agent reads this after the result, as a text of its own. It works when `can_replace` is `false` too. One result takes **4,000 characters** for all plugins together, `session_start` text delivered there included.
+
+The chat still shows the user the tool's own output, never your replacement or your note.
 
 With several plugins, each reads the output the one before it left.
 
 - All plugins together get **6 seconds** a call. The agent waits, so answer fast. A late or failed reply is dropped and the call goes on as it was.
+- In Pi, a tool called from inside a codemode script sends `tool_start` but no `tool_end`.
 - Do not shorten an `other` tool's output unless you know the tool: skills and tool lookups are instructions the agent needs whole.
 - An agent calls your own tools by a name that differs per App: `mcp__openremote__<plugin>__<tool>` in Claude Code, the same with `_` for `-` in Codex and Pi, `openremote__<plugin>-<tool>` through `use_tool` in Grok, and `tools.openremote["<plugin>__<tool>"]` inside `execute` in OpenCode.
 
@@ -219,7 +233,7 @@ Because process plugins run unsandboxed as the user:
 - Never invoke a shell (`sh -c`, `cmd /C`) with agent-supplied arguments. Spawn executables directly with explicit argv arrays.
 - Validate user/agent identifiers strictly (reject leading `-` so arguments cannot smuggle CLI flags).
 - Keep destructive or trust-granting actions (like approving hooks or trusting SSH host keys) on `ui/request` (human-only), never on `tools/call` (agent-callable).
-- Always finish work and kill child subprocesses inside your tool's `timeout_secs`.
+- Always finish work and kill child subprocesses inside your tool's `timeout_secs`, and stop on [`call/cancelled`](#3-toolscall-rma---plugin-timeout_secs-default-120s--max-600s) when your program can read it.
 
 ## Smoke Testing
 

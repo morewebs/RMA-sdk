@@ -151,6 +151,10 @@ export async function smokeProcessPlugin(pluginDir, options = {}) {
     const chat = { id: 'smoke-chat', workspace: options.workspace ?? dir, harness: 'claude', model: null };
     const userText = options.turnStart ?? 'Hello from rma-sdk smoke test';
     const warnings = [];
+    const checkLength = (hook, { context = '' }) => {
+      const length = [...context.trim()].length;
+      if (length > 4000) warnings.push(`${hook} context is ${length} characters; RMA cuts it at 4,000`);
+    };
 
     let turnStartReply = null;
     if (options.turnStart != null) {
@@ -163,8 +167,7 @@ export async function smokeProcessPlugin(pluginDir, options = {}) {
       if (result.context !== undefined && typeof result.context !== 'string') {
         throw new Error(`chat/turn_start 'context' must be a string: ${JSON.stringify(result)}`);
       }
-      const length = [...(result.context ?? '').trim()].length;
-      if (length > 4000) warnings.push(`turn_start context is ${length} characters; RMA cuts it at 4,000`);
+      checkLength('turn_start', result);
     }
 
     // RMA gives these 6 seconds, then the call goes on as if nothing was said.
@@ -179,6 +182,7 @@ export async function smokeProcessPlugin(pluginDir, options = {}) {
           throw new Error(`chat/${hook} '${key}' must be a string: ${JSON.stringify(result)}`);
         }
       }
+      checkLength(hook, result);
       return reply;
     };
     const call = {

@@ -2,9 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, join, relative, resolve } from 'node:path';
 import { PassThrough } from 'node:stream';
 import { spawn, spawnSync } from 'node:child_process';
+import { pathToFileURL } from 'node:url';
 
 import {
   validateAcpConfigFile,
@@ -222,6 +223,60 @@ test('Node process plugin helper answers the tool hooks', async () => {
   await done;
   const replies = Object.fromEntries(buf.trim().split('\n').map((l) => JSON.parse(l)).map((r) => [r.id, r.result]));
   assert.deepEqual(replies, { 1: { context: 'hello, startup' }, 2: { deny: 'no' }, 3: {}, 4: { output: 'lo' } });
+});
+
+test('Node process plugin helper aborts a cancelled call and skips one still waiting', async () => {
+  const input = new PassThrough();
+  const output = new PassThrough();
+  let buf = '';
+  output.on('data', (c) => { buf += c.toString('utf8'); });
+  const ran = [];
+  const { done } = startProcessPlugin({
+    input,
+    output,
+    tools: {
+      wait: (args, params, ctx, signal) => new Promise((resolve) => {
+        ran.push('wait');
+        signal.addEventListener('abort', () => resolve('stopped'));
+      }),
+      quick: (args, params, ctx, signal) => {
+        ran.push(args.n);
+        return String(signal.aborted);
+      },
+    },
+  });
+  const send = (msg) => input.write(`${JSON.stringify({ jsonrpc: '2.0', ...msg })}\n`);
+  const call = (id, name, args = {}) => send({ id, method: 'tools/call', params: { name, arguments: args } });
+  const cancel = (id) => send({ method: 'call/cancelled', params: { id } });
+  call(1, 'wait');
+  call(2, 'quick', { n: 2 });
+  call(3, 'quick', { n: 3 });
+  await new Promise((r) => setImmediate(r));
+  cancel(2);
+  cancel(99);
+  cancel(1);
+  input.end();
+  await done;
+  const replies = buf.trim().split('\n').map((l) => JSON.parse(l)).map((r) => [r.id, r.result.content[0].text]);
+  assert.deepEqual(replies, [[1, 'stopped'], [3, 'false']]);
+  assert.deepEqual(ran, ['wait', 3]);
+});
+
+test('process smoke warns of a hook context RMA would cut', async (t) => {
+  const { dir, write } = pluginFolder(t);
+  write('openremote.json', JSON.stringify({
+    api: 1,
+    name: 'memo',
+    runtime: 'process',
+    entry: { command: relative(dir, process.execPath), args: ['plugin.mjs'] },
+    contributes: { hooks: ['session_start', 'tool_end'] },
+  }));
+  const helper = pathToFileURL(join(ROOT, 'packages', 'plugin-process-node', 'index.mjs')).href;
+  write('plugin.mjs', `import { startProcessPlugin } from ${JSON.stringify(helper)};
+const context = 'x'.repeat(4001);
+startProcessPlugin({ onSessionStart: () => context, onToolEnd: () => ({ context }) });`);
+  const { warnings } = await smokeProcessPlugin(dir, { sessionStart: 'startup', toolEnd: '' });
+  assert.deepEqual(warnings.map((w) => w.split(' ')[0]), ['session_start', 'tool_end']);
 });
 
 test('every scaffold template generates a clean, valid project', () => {

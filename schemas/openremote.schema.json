@@ -185,7 +185,7 @@
           "type": "array",
           "uniqueItems": true,
           "items": { "type": "string", "enum": ["turn_start", "turn_end", "session_start", "tool_start", "tool_end"] },
-          "description": "Moments of a chat turn the plugin's program hears of (runtime 'process' only): 'turn_start' may add context to a message before the App gets it, 'turn_end' is told what was said, 'session_start' may add context as a conversation begins, 'tool_start' may stop a tool call, 'tool_end' may shorten or add to what the agent reads of its result. Declaring one implies the read_chats power."
+          "description": "Moments of a chat turn the plugin's program hears of (runtime 'process' only): 'turn_start' may add context to a message before the App gets it, 'turn_end' is told what was said, 'session_start' may add context as a conversation begins, 'tool_start' may stop a tool call, 'tool_end' reads what each tool gave the agent, and can replace it or add to it with text the chat does not show. Declaring one implies the read_chats power."
         },
         "tools": {
           "type": "array",
