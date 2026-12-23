@@ -63,7 +63,7 @@ RMA enforces a **review-and-pin trust model**:
 - Full MCP name `mcp__openremote__<plugin>__<tool>` must be **<= 64 characters** (OpenAI/Anthropic function name limit).
 - `description`: non-empty, <= **1,024 characters**.
 - `input_schema` (or `inputSchema`): JSON Schema with `"type": "object"`, <= **4,096 bytes** serialized.
-- `read_only`: boolean (forwarded as MCP `readOnlyHint`; never bypasses the chat's permission mode).
+- `read_only`: boolean (forwarded as MCP `readOnlyHint`). In Grok and Pi such a tool runs without a question, so mark only a tool that changes nothing. Elsewhere the chat asks as it always does.
 - `timeout_secs`: integer `1..=600` (default `120`).
 - When a chat's combined plugin schemas exceed **8 KiB**, RMA compacts up to **64** tool definitions into 48-byte stubs behind `plugin_tool_info` so per-turn prompt budgets stay bounded.
 

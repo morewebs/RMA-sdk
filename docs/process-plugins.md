@@ -227,21 +227,21 @@ With several plugins, each reads the output the one before it left.
 For a plugin that guards calls, in every App:
 - Deny in `tool_start`. Every call that sends hooks sends that one, but not every call sends `tool_end`.
 - A deny that comes after the 6 seconds, or an error in its place, lets the call run. With `rma-plugin-sdk` a running tool or `ui/request` [holds up the hooks](#slow-work-and-turn_end), so keep those short. In the Node helper only a slow `onInitialize` or `onSettingsChanged` does, or code that blocks the event loop.
-- For the App's own tools, go by `tool.kind` and `tool.input`, not by `tool.name`. To pick out one MCP tool, check for kind `mcp`, then match `tool.name` in both forms the table lists.
+- For the App's own tools, go by `tool.kind` and `tool.input`, not by `tool.name`. To pick out one MCP tool, check for kind `mcp`, turn every `-` in `tool.name` into `_`, then match both forms the table lists, `mcp__<server>__<tool>` and `<server>_<tool>`, written with `_` too. Codex and Pi have already turned them, so a rule for `mcp__my-server__drop-table` never matches there.
 - In Grok, all three hooks and your plugin's own tools need the agent file RMA writes for the chat. RMA cannot write it for some users who have a default agent of their own. In their Grok chats no call is checked and nothing can be denied.
 
 | App | MCP call's `name` | Calls without `tool_end` | `can_replace` is also `false` for | How the agent calls your own tool |
 |---|---|---|---|---|
 | Claude Code | `mcp__<server>__<tool>` | none | failed calls; output longer than 8 MB, of which you get the head; Glob and the default Grep, whose files come one name per line | `mcp__openremote__<plugin>__<tool>` |
-| Codex | `mcp__<server>__<tool>` | none | calls made by the agent's own script, whose `call` starts with `exec-` | as in Claude Code, with `_` for `-` |
+| Codex | `mcp__<server>__<tool>`, with `_` for `-` | none | calls made by the agent's own script, whose `call` starts with `exec-` | as in Claude Code, with `_` for `-` |
 | Grok | `mcp__<server>__<tool>`, with the inner arguments as `input` | none | nothing more, but see the note on pictures below | `openremote__<plugin>-<tool>` through `use_tool` |
 | OpenCode | `<server>_<tool>` | calls made inside an `execute` script | failed calls, where a `context` goes at the end of the error's text | `tools.openremote["<plugin>__<tool>"]` inside `execute` |
-| Pi | `mcp__<server>__<tool>` | calls made inside a codemode script | nothing more | as in Claude Code, with `_` for `-` |
+| Pi | `mcp__<server>__<tool>`, with `_` for `-` | calls made inside a codemode script | nothing more | as in Claude Code, with `_` for `-` |
 
 - **Codex:** a replacement would make the agent's script fail, so there only a `context` reaches the agent. Most current Codex models work only through such scripts, so their output is not shortened. An empty replacement becomes `(no output)`.
 - **OpenCode:** the agent calls MCP tools from an `execute` script, which is itself a call of kind `other` with a `tool_end` of its own.
 - **Grok, pictures:** Grok takes the pictures off some MCP results before RMA sees them. `can_replace` is then `true`, and a replacement drops the pictures.
-- **Grok, your own tools:** in a permission mode that cannot ask the user, a plugin's tool that is not marked `read_only` is refused with a reason instead of run.
+- **Grok, your own tools:** a Grok chat cannot ask the user, so a tool that is not marked `read_only` runs only in the auto and bypass permission modes. In the others RMA refuses the call with a reason the agent reads, and sends no `chat/tool_start` for it.
 - **`session_start`:** a Pi without MCP gets none.
 
 Try them without RMA:

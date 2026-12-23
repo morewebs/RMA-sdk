@@ -68,7 +68,7 @@ export interface ToolStartParams {
   /** The App's id for the call, the same at both ends. */
   call: string;
   tool: {
-    /** The App's own name for the tool. An MCP tool's has two forms, listed under "What differs per App" in docs/process-plugins.md. */
+    /** The App's own name for the tool. An MCP tool's has two forms, with `_` for `-` in some Apps, listed under "What differs per App" in docs/process-plugins.md. */
     name: string;
     kind: 'shell' | 'read' | 'search' | 'fetch' | 'edit' | 'mcp' | 'other';
     /** The App's own arguments, with `command`, `path`, `url` or `pattern` under those names when the call has one. */
