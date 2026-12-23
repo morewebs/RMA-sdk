@@ -627,6 +627,33 @@ test('validator checks requires on a marketplace entry', (t) => {
   assert.ok(check({ requires: ['time_travel'] }).errors.some((e) => e.includes('newer RMA') && e.includes('time_travel')));
 });
 
+test('validator holds min_version and newer_plugins to their rules', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'rma-sdk-min-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  mkdirSync(join(dir, 'memo'));
+  mkdirSync(join(dir, '.claude-plugin'));
+  const manifest = (min_version) =>
+    writeFileSync(join(dir, 'memo', 'openremote.json'), JSON.stringify({ api: 1, name: 'memo', runtime: 'content', min_version }));
+  const file = join(dir, '.claude-plugin', 'marketplace.json');
+  const check = (list, openremote) => {
+    const entry = { name: 'memo', source: './memo', metadata: { openremote } };
+    writeFileSync(file, JSON.stringify({ name: 'test', plugins: [], [list]: [entry] }));
+    return validateMarketplaceFile(file);
+  };
+
+  manifest('0.6.22');
+  const good = check('newer_plugins', { min_version: '0.6.22' });
+  assert.equal(good.ok, true, JSON.stringify(good.errors));
+  assert.deepEqual(good.warnings.filter((w) => w.includes('min_version')), []);
+  assert.ok(check('plugins', { min_version: '0.6.22' }).warnings.some((w) => w.includes("'newer_plugins'")));
+  assert.ok(check('newer_plugins', { min_version: '0.7.0' }).warnings.some((w) => w.includes('mirror it')));
+  assert.ok(check('newer_plugins', {}).errors.some((e) => e.includes('min_version')));
+  for (const bad of ['0.6', 'v0.6.22', '0.6.22-nightly.1', 6, null]) {
+    manifest(bad);
+    assert.ok(validatePluginDir(join(dir, 'memo')).errors.some((e) => e.includes("'min_version'")), String(bad));
+  }
+});
+
 test('schemas describe requires and the harness icon', () => {
   const load = (name) => JSON.parse(readFileSync(join(ROOT, 'schemas', name), 'utf8'));
   const manifest = load('openremote.schema.json');

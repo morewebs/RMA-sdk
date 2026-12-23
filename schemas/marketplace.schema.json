@@ -29,6 +29,11 @@
         "version": { "type": "string" }
       }
     },
+    "newer_plugins": {
+      "type": "array",
+      "items": { "$ref": "#/properties/plugins/items" },
+      "description": "Entries with a metadata.openremote.min_version. RMA up to 0.6.21 reads 'plugins' only, so it never shows these."
+    },
     "plugins": {
       "type": "array",
       "items": {
@@ -92,6 +97,11 @@
                 "type": "object",
                 "properties": {
                   "runtime": { "type": "string", "enum": ["process", "wasm", "js", "content"] },
+                  "min_version": {
+                    "type": "string",
+                    "pattern": "^(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)$",
+                    "description": "Mirror of the plugin's openremote.json 'min_version'. An older RMA does not list the entry."
+                  },
                   "requires": {
                     "type": "array",
                     "items": { "type": "string" },

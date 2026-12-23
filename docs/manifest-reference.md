@@ -11,6 +11,7 @@ Machine-readable JSON Schema: [`schemas/openremote.schema.json`](../schemas/open
 | `api` | Yes | Must be integer `1`. |
 | `name` | Yes (here or in `.claude-plugin/plugin.json`) | Lowercase kebab-case (`^[a-z][a-z0-9-]{0,63}$`). Cannot be `stage` or a built-in harness id (`claude`, `codex`, `grok`, `pi`, `opencode`, `agy`). |
 | `version` | No, but ship one | Shown during install review. RMA offers an update only when the version differs, so [bump it with every shipped change](marketplaces-and-testing.md#bump-the-version-on-every-shipped-change). |
+| `min_version` | No | The oldest RMA the plugin works in, as a plain `X.Y.Z` (see [`min_version`](#min_version)). |
 | `requires` | No | List of host feature words the plugin cannot run without (see [`requires`](#requires)). |
 | `description` | No | One-line summary shown at install review. |
 | `runtime` | Yes | `"process"`, `"wasm"`, `"js"`, or `"content"`. |
@@ -20,6 +21,16 @@ Machine-readable JSON Schema: [`schemas/openremote.schema.json`](../schemas/open
 | `contributes` | No | Object with any subset of `tools`, `composer_inputs`, `views`, `settings`, `hooks`. Unknown keys are refused so nothing hides from install review. |
 
 > **Tip:** Do not put `displayName` inside `openremote.json` - the daemon ignores it and formats `name` in sentence case (`prompt-templates` -> "Prompt templates"). Put `displayName` in `.claude-plugin/marketplace.json` for catalog cards.
+
+## `min_version`
+
+```json
+"min_version": "0.6.22"
+```
+
+- It is the app's version, the one RMA shows. An older RMA refuses the plugin, names the version it needs, and does not list it in Discover.
+- A nightly counts as the release it leads to: `0.6.22-nightly.…` is taken as 0.6.22. Name what an early nightly may lack in [`requires`](#requires) as well.
+- RMA up to 0.6.21 ignores the field. To hide the plugin there too, a marketplace lists it under [`newer_plugins`](marketplaces-and-testing.md#min_version-in-a-catalog).
 
 ## `requires`
 
