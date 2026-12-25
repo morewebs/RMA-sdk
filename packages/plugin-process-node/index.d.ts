@@ -171,6 +171,12 @@ export interface HarnessDriverOptions {
   probe: () => Promise<{ available: boolean; version?: string | null; signed_in?: boolean | null; reason?: string | null }> | { available: boolean; version?: string | null; signed_in?: boolean | null; reason?: string | null };
   catalog?: () => Promise<{ captured_at: number; default?: string | null; models: Record<string, unknown>[] }> | { captured_at: number; default?: string | null; models: Record<string, unknown>[] };
   commands?: (workspace: string) => Promise<{ commands?: Record<string, unknown>[]; agents?: Record<string, unknown>[]; reason?: string }> | { commands?: Record<string, unknown>[]; agents?: Record<string, unknown>[]; reason?: string };
+  /** Signs in to the account that `accounts.home_env` names. Write the sign-in page to `output`, never a token. A pasted code is a line of `input`. */
+  login?: (io: { input: NodeJS.ReadableStream; output: NodeJS.WritableStream }) => void | Promise<void>;
+  /** Who is signed in there. `identity` is always the same word for the same account. */
+  status?: () => Promise<{ signed_in: boolean; identity: string | null }> | { signed_in: boolean; identity: string | null };
+  /** Removes the login wherever it is kept, and leaves the chats. */
+  logout?: () => void | Promise<void>;
   onSpawn: (cmd: Record<string, unknown>, emit: (event: Record<string, unknown>) => void) => void | Promise<void>;
   onPrompt: (cmd: { text: string }, emit: (event: Record<string, unknown>) => void) => void | Promise<void>;
   onInterrupt?: (emit: (event: Record<string, unknown>) => void) => void | Promise<void>;

@@ -280,6 +280,23 @@ export async function runHarnessDriver(options) {
     return;
   }
 
+  // The commands of the manifest's `accounts`. One that throws fails.
+  if (argv.includes('--login')) {
+    if (!options.login) throw new Error('This harness has no accounts.');
+    await options.login({ input, output });
+    return;
+  }
+  if (argv.includes('--status')) {
+    if (!options.status) throw new Error('This harness has no accounts.');
+    emit(await options.status());
+    return;
+  }
+  if (argv.includes('--logout')) {
+    if (!options.logout) throw new Error('This harness has no accounts.');
+    await options.logout();
+    return;
+  }
+
   const rl = createInterface({ input, crlfDelay: Infinity });
   for await (const line of rl) {
     const trimmed = line.trim();

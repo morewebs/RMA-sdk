@@ -1,9 +1,10 @@
-use std::io::{self, Write};
+use std::io::{self, BufRead, Write};
+use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use rma_harness_sdk::{
-    AgentEntry, ApprovalOption, CatalogOutput, CommandEntry, CommandsOutput, DaemonCommand,
-    DriverEvent, Emitter, HarnessDriver, ModelDescriptor, ProbeResult, run_stdio,
+    AccountStatus, AgentEntry, ApprovalOption, CatalogOutput, CommandEntry, CommandsOutput,
+    DaemonCommand, DriverEvent, Emitter, HarnessDriver, ModelDescriptor, ProbeResult, run_stdio,
 };
 use serde_json::json;
 
@@ -11,6 +12,14 @@ struct MinimalDriver {
     model: String,
     permission_mode: String,
     pending_prompt: Option<String>,
+}
+
+/// The login of the account RMA started this driver on. A real driver keeps
+/// its harness's login and state in that folder.
+fn login_file() -> io::Result<PathBuf> {
+    let home = std::env::var_os("MINIMAL_HARNESS_HOME")
+        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no account was named"))?;
+    Ok(PathBuf::from(home).join("login.txt"))
 }
 
 impl HarnessDriver for MinimalDriver {
@@ -64,6 +73,39 @@ impl HarnessDriver for MinimalDriver {
                 name: "helper".into(),
                 description: Some("Demo subagent entry".into()),
             }],
+        }
+    }
+
+    /// A made-up sign-in: whatever is pasted is the account.
+    fn login(&mut self, input: &mut dyn BufRead, out: &mut dyn Write) -> io::Result<()> {
+        writeln!(
+            out,
+            "Open https://example.com/sign-in and paste any code here."
+        )?;
+        out.flush()?;
+        let mut code = String::new();
+        input.read_line(&mut code)?;
+        if code.trim().is_empty() {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "no code"));
+        }
+        std::fs::write(login_file()?, code.trim())
+    }
+
+    fn status(&self) -> io::Result<AccountStatus> {
+        match std::fs::read_to_string(login_file()?) {
+            Ok(identity) => Ok(AccountStatus {
+                signed_in: true,
+                identity: Some(identity),
+            }),
+            Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(AccountStatus::default()),
+            Err(err) => Err(err),
+        }
+    }
+
+    fn logout(&mut self) -> io::Result<()> {
+        match std::fs::remove_file(login_file()?) {
+            Err(err) if err.kind() != io::ErrorKind::NotFound => Err(err),
+            _ => Ok(()),
         }
     }
 

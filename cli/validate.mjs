@@ -25,6 +25,11 @@ export const VALID_HOOKS = new Set(Object.keys(HOOK_REQUIRES));
 export const VALID_SETTING_TYPES = new Set(['string', 'secret', 'boolean', 'number', 'enum']);
 // Feature words a plugin's "requires" may name. The daemon refuses any other.
 export const KNOWN_REQUIRES = new Set(['turn_hooks', 'tool_hooks', 'harness_icon']);
+// Variables a harness's accounts may neither set nor remove, in any case.
+export const RESERVED_ACCOUNT_ENV = new Set([
+  'PATH', 'HOME', 'USERPROFILE', 'HOMEDRIVE', 'HOMEPATH', 'APPDATA', 'LOCALAPPDATA', 'PROGRAMDATA',
+  'SYSTEMROOT', 'SYSTEMDRIVE', 'WINDIR', 'COMSPEC', 'PATHEXT', 'TEMP', 'TMP', 'TMPDIR', 'SHELL', 'USER', 'USERNAME',
+]);
 export const MAX_HARNESS_ICON_BYTES = 128 * 1024;
 export const KNOWN_ICONS = new Set([
   'microphone', 'waveform', 'translate', 'sparkle', 'magicwand', 'notepencil',
@@ -138,6 +143,48 @@ const PLAIN_VERSION = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
 function checkMinVersion(min, label, errors) {
   if (min !== undefined && (typeof min !== 'string' || !PLAIN_VERSION.test(min))) {
     errors.push(`${label}'min_version' must be a plain RMA version such as 0.6.22`);
+  }
+}
+
+function checkHarnessAccounts(accounts, errors) {
+  if (accounts === null || typeof accounts !== 'object' || Array.isArray(accounts)) {
+    errors.push('harness.accounts must be an object');
+    return;
+  }
+  const known = new Set(['home_env', 'remove_env', 'login', 'status', 'logout', 'sign_in', 'identity']);
+  for (const key of Object.keys(accounts)) {
+    if (!known.has(key)) errors.push(`harness.accounts has an unknown key '${key}'`);
+  }
+  const removed = accounts.remove_env ?? [];
+  if (!Array.isArray(removed) || accounts.remove_env === null) {
+    errors.push('harness.accounts.remove_env must be a list of variable names');
+  }
+  const names = [['home_env', accounts.home_env]];
+  if (Array.isArray(removed)) names.push(...removed.map((name) => ['remove_env', name]));
+  for (const [key, name] of names) {
+    if (typeof name !== 'string' || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) {
+      errors.push(`harness.accounts.${key} needs plain variable names (got ${JSON.stringify(name)})`);
+      continue;
+    }
+    const upper = name.toUpperCase();
+    if (RESERVED_ACCOUNT_ENV.has(upper) || /^(RMA|OPENREMOTE)_/.test(upper)) {
+      errors.push(`harness.accounts.${key} names '${name}', which is reserved`);
+    }
+    if (key === 'remove_env' && typeof accounts.home_env === 'string' && upper === accounts.home_env.toUpperCase()) {
+      errors.push(`harness.accounts both sets and removes '${name}'`);
+    }
+  }
+  for (const command of ['login', 'status', 'logout']) {
+    const args = accounts[command];
+    if (!Array.isArray(args) || args.length === 0 || args.some((arg) => typeof arg !== 'string' || !arg.trim())) {
+      errors.push(`harness.accounts.${command} must be a non-empty list of driver arguments`);
+    }
+  }
+  if (accounts.sign_in !== 'page' && accounts.sign_in !== 'paste') {
+    errors.push(`harness.accounts.sign_in must be "page" or "paste" (got ${JSON.stringify(accounts.sign_in)})`);
+  }
+  if (accounts.identity !== undefined && typeof accounts.identity !== 'boolean') {
+    errors.push('harness.accounts.identity must be true or false');
   }
 }
 
@@ -549,6 +596,7 @@ export function validatePluginDir(pluginDir, options = {}) {
       });
     }
     checkHarnessIcon(dir, h.icon, warnings);
+    if (h.accounts !== undefined && h.accounts !== null) checkHarnessAccounts(h.accounts, errors);
     if (h.settings !== undefined && h.settings !== null && h.settings !== 'live') {
       errors.push(`harness.settings must be "live" or omitted (got ${JSON.stringify(h.settings)})`);
     }

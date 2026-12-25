@@ -511,6 +511,35 @@ test('Node process plugin and harness driver helpers handle round-trips over str
   assert.equal(JSON.parse(hBuf.trim()).available, true);
 });
 
+test('Node harness driver helper answers the account commands', async () => {
+  let who = null;
+  const run = async (flag, extra = {}) => {
+    const output = new PassThrough();
+    const input = new PassThrough();
+    let said = '';
+    output.on('data', (c) => { said += c.toString('utf8'); });
+    await runHarnessDriver({
+      argv: [flag],
+      input,
+      output,
+      probe: () => ({ available: true }),
+      onSpawn: () => {},
+      onPrompt: () => {},
+      login: ({ output: out }) => { who = 'user-1'; out.write('Open https://example.com/sign-in\n'); },
+      status: () => ({ signed_in: who !== null, identity: who }),
+      logout: () => { who = null; },
+      ...extra,
+    });
+    return said.trim();
+  };
+  assert.deepEqual(JSON.parse(await run('--status')), { signed_in: false, identity: null });
+  assert.match(await run('--login'), /^Open https:/);
+  assert.deepEqual(JSON.parse(await run('--status')), { signed_in: true, identity: 'user-1' });
+  assert.equal(await run('--logout'), '');
+  assert.equal(who, null);
+  await assert.rejects(run('--status', { status: undefined }), /no accounts/);
+});
+
 // A throwaway plugin folder: write(files) sets it up, check(manifest) validates it.
 function pluginFolder(t) {
   const dir = mkdtempSync(join(tmpdir(), 'rma-sdk-host-'));
@@ -731,6 +760,46 @@ test('validator refuses a harness driver the host cannot read', (t) => {
   }
   const schema = JSON.parse(readFileSync(join(ROOT, 'schemas', 'openremote.schema.json'), 'utf8'));
   assert.equal(schema.properties.harness.properties.driver.type, 'object');
+});
+
+test('validator checks how a harness runs on accounts as the host does', (t) => {
+  const { write, check } = pluginFolder(t);
+  write('run');
+  const block = { home_env: 'MEMO_HOME', login: ['login'], status: ['status'], logout: ['logout'], sign_in: 'page' };
+  const accounts = (extra) =>
+    check({
+      runtime: 'process',
+      harness: { api: 1, id: 'memo', name: 'Memo', driver: { default: 'run' }, accounts: { ...block, ...extra } },
+    });
+  for (const extra of [{}, { remove_env: ['MEMO_KEY', '_x1'], sign_in: 'paste', identity: false }]) {
+    assert.deepEqual(accounts(extra).errors, []);
+  }
+  for (const [extra, said] of [
+    [{ home_env: undefined }, 'home_env needs plain variable names'],
+    [{ home_env: '1MEMO' }, 'home_env needs plain variable names'],
+    [{ home_env: 'MEMO-HOME' }, 'home_env needs plain variable names'],
+    [{ remove_env: ['MEMO=1'] }, 'remove_env needs plain variable names'],
+    [{ remove_env: 'MEMO_KEY' }, 'must be a list'],
+    [{ home_env: 'Path' }, 'reserved'],
+    [{ home_env: 'HOME' }, 'reserved'],
+    [{ remove_env: ['rma_data'] }, 'reserved'],
+    [{ remove_env: ['OPENREMOTE_TOKEN'] }, 'reserved'],
+    [{ remove_env: ['memo_home'] }, 'both sets and removes'],
+    [{ login: [] }, 'accounts.login'],
+    [{ status: 'status' }, 'accounts.status'],
+    [{ logout: [' '] }, 'accounts.logout'],
+    [{ logout: undefined }, 'accounts.logout'],
+    [{ sign_in: 'window' }, 'sign_in must be'],
+    [{ identity: 'yes' }, 'identity must be'],
+    [{ env: {} }, "unknown key 'env'"],
+  ]) {
+    const { ok, errors } = accounts(extra);
+    assert.ok(!ok && errors.some((e) => e.includes(said)), `${JSON.stringify(extra)}: ${JSON.stringify(errors)}`);
+  }
+  const schema = JSON.parse(readFileSync(join(ROOT, 'schemas', 'openremote.schema.json'), 'utf8'));
+  const described = schema.properties.harness.properties.accounts;
+  assert.deepEqual([...described.required].sort(), Object.keys(block).sort());
+  assert.ok(schema.$defs.accountVariable && schema.$defs.driverCommand);
 });
 
 // A cargo config file can move the target folder, and only cargo knows where.

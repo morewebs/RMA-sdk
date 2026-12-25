@@ -179,7 +179,45 @@
         "commands": { "type": "boolean" },
         "one_prompt_at_a_time": { "type": "boolean" },
         "steers_mid_turn": { "type": "boolean" },
-        "attachments": { "type": "boolean" }
+        "attachments": { "type": "boolean" },
+        "accounts": {
+          "type": "object",
+          "required": ["home_env", "login", "status", "logout", "sign_in"],
+          "additionalProperties": false,
+          "description": "How the harness runs on several accounts. The commands are arguments for the driver, run with home_env set to the account's private folder. Absent means the harness runs on its own sign-in only.",
+          "properties": {
+            "home_env": {
+              "$ref": "#/$defs/accountVariable",
+              "description": "The variable that names the account's folder, for the commands below and for every chat on the account."
+            },
+            "remove_env": {
+              "type": "array",
+              "items": { "$ref": "#/$defs/accountVariable" },
+              "description": "Variables that would point the harness at another credential. Removed wherever home_env is set."
+            },
+            "login": {
+              "$ref": "#/$defs/driverCommand",
+              "description": "Signs in and exits, 0 when it worked. Prints the address of the sign-in page and no token."
+            },
+            "status": {
+              "$ref": "#/$defs/driverCommand",
+              "description": "Prints {\"signed_in\": bool, \"identity\": string|null} on one line and exits 0."
+            },
+            "logout": {
+              "$ref": "#/$defs/driverCommand",
+              "description": "Removes the login wherever the harness keeps it and exits 0 when none is left."
+            },
+            "sign_in": {
+              "enum": ["page", "paste"],
+              "description": "'page': login notices the sign-in by itself. 'paste': login reads a code from its stdin."
+            },
+            "identity": {
+              "type": "boolean",
+              "default": true,
+              "description": "False when status cannot tell whose login it is. RMA then says that a reconnect cannot be checked."
+            }
+          }
+        }
       }
     },
     "contributes": {
@@ -284,6 +322,16 @@
     }
   },
   "$defs": {
+    "accountVariable": {
+      "type": "string",
+      "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+      "description": "RMA_*, OPENREMOTE_* and the system's own names, such as PATH, HOME and USERPROFILE, are refused."
+    },
+    "driverCommand": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "type": "string", "pattern": "\\S" }
+    },
     "platformCommand": {
       "type": "object",
       "required": ["command"],

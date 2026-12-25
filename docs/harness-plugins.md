@@ -48,7 +48,15 @@ Declare the harness in the top-level `harness` block (`contributes.harnesses` is
     "mcp": true,
     "commands": true,
     "one_prompt_at_a_time": true,
-    "steers_mid_turn": false
+    "steers_mid_turn": false,
+    "accounts": {
+      "home_env": "MY_AGENT_HOME",
+      "remove_env": ["MY_AGENT_API_KEY"],
+      "login": ["--login"],
+      "status": ["--status"],
+      "logout": ["--logout"],
+      "sign_in": "page"
+    }
   }
 }
 ```
@@ -72,6 +80,29 @@ Key manifest rules:
 - Shown as an image, never as inline markup, so a script inside an SVG cannot run. Draw it so it reads on both light and dark backgrounds: the image cannot pick up the console's text color.
 - A missing or invalid icon falls back to the generic mark. It never breaks the harness, so `rma-sdk validate` only warns about it.
 - It is cosmetic: do not add `harness_icon` to [`requires`](manifest-reference.md#requires) just to have one.
+
+## Accounts
+
+`harness.accounts` lets a person add several accounts to the harness, beside the sign-in it already has. RMA gives each account a private folder and never looks into it: the driver signs in, answers who is signed in, and signs out. Without the block the harness runs on its own sign-in only.
+
+| Key | Meaning |
+|---|---|
+| `home_env` | The variable that holds the account's folder. Set for `login`, `status`, `logout` and every chat on the account. Keep the harness's login and state there. When it is not set, run on the harness's own sign-in as always. |
+| `remove_env` | Optional. Variables that would point the harness at another credential, such as an API key. Removed wherever `home_env` is set. |
+| `login` | Driver arguments. Signs in and exits, 0 when it worked. Print the address of the sign-in page, which the console shows, and never a token. |
+| `status` | Driver arguments. Prints one line, `{"signed_in": true, "identity": "user-1"}`, and exits 0. Any other exit code means "no answer", not "signed out". Asked before a chat starts (20s limit), so answer from files where you can. |
+| `logout` | Driver arguments. Removes the login wherever the harness keeps it, the system's credential store included, and leaves the chats. Exits 0 when no login is left, also when there was none (50s limit). |
+| `sign_in` | `"page"` when the person only signs in on the page, or `"paste"` when the page may show a code, which `login` reads as a line from stdin. |
+| `identity` | Optional, default `true`. `false` says `status` cannot tell whose login it is. RMA then says that a reconnect cannot be checked. |
+
+- `identity` in the answer of `status` is any word that always stands for the same account, best its ID at the provider. RMA keeps it on this machine to check a reconnect, and never shows it.
+- Variable names are letters, digits and underscores, not starting with a digit. `RMA_*`, `OPENREMOTE_*` and the system's own names (`PATH`, `HOME`, `USERPROFILE`, `TEMP` and others) are refused at install.
+- Bring the person's own setup into a new account's folder if it should apply there. Never copy a login.
+- A harness that keeps one login per computer, whatever its folder, cannot have accounts.
+- `--probe`, `--catalog` and `--commands` run without an account.
+- An RMA without this feature ignores the block, so the plugin needs no `requires` or `min_version` for it.
+
+The Rust and Node helpers answer `--login`, `--status` and `--logout`. [`examples/05-harness-minimal`](../examples/05-harness-minimal) shows a driver with accounts.
 
 ## CLI Invocation Modes
 

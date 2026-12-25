@@ -1,7 +1,7 @@
 {
   "api": 1,
   "name": "minimal-harness",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "description": "Reference custom harness plugin demonstrating --probe, --catalog, --commands, live model switching, and NDJSON streaming.",
   "runtime": "process",
   "powers": ["run_programs"],
@@ -43,6 +43,13 @@
     "mcp": false,
     "commands": true,
     "one_prompt_at_a_time": true,
-    "steers_mid_turn": false
+    "steers_mid_turn": false,
+    "accounts": {
+      "home_env": "MINIMAL_HARNESS_HOME",
+      "login": ["--login"],
+      "status": ["--status"],
+      "logout": ["--logout"],
+      "sign_in": "paste"
+    }
   }
 }
