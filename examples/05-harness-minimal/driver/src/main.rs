@@ -3,8 +3,9 @@ use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use rma_harness_sdk::{
-    AccountStatus, AgentEntry, ApprovalOption, CatalogOutput, CommandEntry, CommandsOutput,
-    DaemonCommand, DriverEvent, Emitter, HarnessDriver, ModelDescriptor, ProbeResult, run_stdio,
+    run_stdio, AccountStatus, AgentEntry, ApprovalOption, CatalogOutput, CommandEntry,
+    CommandsOutput, DaemonCommand, DriverEvent, Emitter, HarnessDriver, ModelDescriptor,
+    ProbeResult,
 };
 use serde_json::json;
 
