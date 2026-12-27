@@ -34,7 +34,7 @@
     "name": {
       "type": "string",
       "pattern": "^[a-z][a-z0-9-]{0,63}$",
-      "description": "Plugin id: lowercase letters, digits, and dashes, starting with a letter, up to 64 chars. Cannot be 'stage' or a built-in harness id (claude, codex, grok, pi, opencode, agy). Required unless provided by .claude-plugin/plugin.json."
+      "description": "Plugin id: lowercase letters, digits, and dashes, starting with a letter, up to 64 chars. Cannot be 'stage' or a built-in harness id (claude, codex, grok, pi, opencode, agy, muse). Required unless provided by .claude-plugin/plugin.json."
     },
     "version": {
       "type": "string",
