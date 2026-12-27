@@ -18,7 +18,7 @@ Every JS plugin page (and every Process plugin UI page) runs under strict isolat
   - `.html` entries inline local `<link rel="stylesheet">` files and convert local `[src]` / `video[poster]` assets into `data:` URLs. CSS `url(...)` references are not rewritten - inline them as `data:` URLs.
   - `.js` / `.mjs` entries run as a single blob script. Bare ES module `import` statements across multiple files cannot resolve inside the opaque frame - bundle into one file or load classic `<script src="...">` tags in order from an `.html` entry.
 - **Lazy startup**: composer buttons spawn no hidden iframe until the user clicks a button for the first time.
-- **Built-in RMA dark theme**: RMA injects CSS variables on `:root` (`--bg-app`, `--bg-side`, `--bg-hover`, `--bg-active`, `--line`, `--text-1`, `--text-2`, `--text-3`, `--accent`, `--green`, `--dot-idle`, `--radius`, `--font-sans`) and sets `<html data-reduce-motion>` when the user enables Reduce Motion. Always disable animations under both `:root[data-reduce-motion]` and `@media (prefers-reduced-motion: reduce)`.
+- **Built-in RMA dark theme**: RMA injects CSS variables on `:root` (`--bg-app`, `--bg-side`, `--bg-hover`, `--bg-active`, `--line`, `--text-1`, `--text-2`, `--text-3`, `--accent`, `--green`, `--dot-idle`, `--radius`, `--font-sans`, `--text-size`) and sets `<html data-reduce-motion>` when the user enables Reduce Motion. Always disable animations under both `:root[data-reduce-motion]` and `@media (prefers-reduced-motion: reduce)`.
 
 ## Complete `window.openremote` API (`version: 1`)
 
@@ -29,6 +29,36 @@ Every method returns a Promise and rejects with a plain-English `Error` if a pow
 - `openremote.plugin` -> `{ id, name, version, powers }` (from the approved install record)
 - `openremote.place` -> `'background'` (composer button frame) or `'view'` (sidebar view)
 - `openremote.view` -> view `id` when `place === 'view'`, else `null`
+
+### On a phone
+
+A page needs no change to work on a phone. RMA keeps it clear of the system
+bars and the keyboard, sets its text at 16px, keeps the field being typed in
+in sight, and opens the app's drawer on a sideways swipe the page has no use
+for. To go further:
+
+- **Fit fingers.** `<html>` carries `data-phone` on a phone. Give buttons and
+  fields 44px of height under it, and don't rely on hover.
+- **Use the whole screen.** Add
+  `<meta name="viewport" content="width=device-width, viewport-fit=cover">`.
+  The page then runs under the system bars and the keyboard and makes its own
+  room with `--safe-top`, `--safe-right`, `--safe-bottom`, `--safe-left` and
+  `--keyboard-height`, which are 0px everywhere else:
+  `padding-bottom: max(var(--safe-bottom), var(--keyboard-height))`.
+- **Keep your own sideways swipes.** Something that scrolls sideways keeps
+  them until it reaches its end. For a gesture you handle yourself, set
+  `touch-action: pan-y` or `none` on the element, call `preventDefault` on its
+  touches, or mark it `data-swipe-ignore`.
+
+| Call | Does |
+|---|---|
+| `openremote.layout` | `{ phone, safeArea: { top, right, bottom, left }, keyboard, textSize }`, in CSS pixels: what the CSS variables say, for a script. |
+| `openremote.onLayout(handler)` | `handler(layout)` on each change. Answers a function that stops listening. |
+| `openremote.haptic(kind)` | A small tap in the hand: `'tick'` (a value changed), `'confirm'` (something was sent), `'success'` or `'warning'`. Felt in the phone app while the user is with your plugin; nothing happens anywhere else. |
+| `openremote.sheet({ title, items })` | Offers a list of choices, as a sheet on a phone and a menu elsewhere, under your plugin's name. Each item is `{ id, label, hint, icon, checked, danger, disabled }`; only `id` and `label` are needed, and 40 items is the most. Answers the chosen `id`, or `null` when it was closed. Refused unless the user is in your view or just clicked your composer button. |
+
+An RMA from before these four has none of them, so test before you call:
+`openremote.haptic?.('confirm')`.
 
 ### Composer (`contributes.composer_inputs`)
 Writing to a composer requires an active **click grant** created when the user clicks your button in that composer. The grant ends when you call `setState(..., { state: 'idle' })`, the composer closes or switches chats, 5 minutes elapse, or the plugin is disabled. Plugins can never send messages automatically.

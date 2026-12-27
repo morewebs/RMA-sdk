@@ -233,15 +233,18 @@ or.composer.onClick(async ({ input, composer }) => {
 <html lang="en">
 <head>
   <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, viewport-fit=cover" />
   <title>${title}</title>
   <style>
-    body { padding: 16px; }
-    header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; }
+    body { padding: 16px 16px calc(16px + max(var(--safe-bottom, 0px), var(--keyboard-height, 0px))); }
+    header { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 12px; }
     h1 { margin: 0; font-size: 16px; font-weight: 600; }
-    button { background: var(--bg-side); color: var(--text-1); border: 1px solid var(--line); border-radius: var(--radius, 6px); padding: 6px 10px; cursor: pointer; }
-    button:hover { background: var(--bg-hover); }
-    .card { border: 1px solid var(--line); border-radius: var(--radius, 6px); padding: 10px 12px; margin-bottom: 8px; background: var(--bg-side); }
-    .meta { color: var(--text-3); font-size: 12px; }
+    button { min-height: 28px; padding: 0 12px; border: 0; border-radius: var(--radius, 6px); background: var(--bg-hover); color: var(--text-1); font: inherit; cursor: pointer; }
+    button:hover { background: var(--bg-active); }
+    .item { margin-bottom: 16px; }
+    .meta { color: var(--text-2); }
+    /* A finger needs more room than a pointer. */
+    [data-phone] :is(button, input) { min-height: 44px; }
   </style>
 </head>
 <body>
@@ -274,7 +277,7 @@ or.composer.onClick(async ({ input, composer }) => {
       }
       for (const chat of chats) {
         const card = document.createElement('div')
-        card.className = 'card'
+        card.className = 'item'
         const name = document.createElement('div')
         name.textContent = chat.title || chat.id
         const meta = document.createElement('div')
@@ -434,11 +437,15 @@ or.composer.onClick(async () => {
 <html lang="en">
 <head>
   <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, viewport-fit=cover" />
   <title>${title}</title>
   <style>
-    body { padding: 16px; }
-    button { background: var(--bg-side); color: var(--text-1); border: 1px solid var(--line); border-radius: var(--radius, 6px); padding: 6px 10px; cursor: pointer; }
-    pre { background: var(--bg-side); border: 1px solid var(--line); border-radius: var(--radius, 6px); padding: 12px; overflow: auto; }
+    body { padding: 16px 16px calc(16px + max(var(--safe-bottom, 0px), var(--keyboard-height, 0px))); }
+    button { min-height: 28px; padding: 0 12px; border: 0; border-radius: var(--radius, 6px); background: var(--bg-hover); color: var(--text-1); font: inherit; cursor: pointer; }
+    button:hover { background: var(--bg-active); }
+    pre { margin: 0; padding: 12px; overflow: auto; border-radius: var(--radius, 6px); background: var(--bg-side); white-space: pre-wrap; overflow-wrap: anywhere; }
+    /* A finger needs more room than a pointer. */
+    [data-phone] :is(button, input) { min-height: 44px; }
   </style>
 </head>
 <body>

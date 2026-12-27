@@ -22,7 +22,7 @@ Every JS plugin runs inside `<iframe sandbox="allow-scripts">` with opaque `"nul
 - Attach events with `addEventListener` and build DOM nodes with `document.createElement` + `textContent` (inline `onclick` handlers and `eval` are blocked).
 - Bundle scripts into a single file or load classic `<script src="...">` tags in order from an `.html` file (opaque frames cannot resolve relative ES module `import` paths).
 - Inline CSS `url(...)` assets as `data:` URLs (RMA rewrites local `<link rel="stylesheet">` and `[src]`/`[poster]` automatically, not CSS `url()`).
-- Style with RMA's injected dark theme variables (`--bg-app`, `--bg-side`, `--bg-hover`, `--bg-active`, `--line`, `--text-1`, `--text-2`, `--text-3`, `--accent`, `--green`, `--dot-idle`, `--radius`, `--font-sans`) and disable transitions under both `:root[data-reduce-motion]` and `@media (prefers-reduced-motion: reduce)`.
+- Style with RMA's injected dark theme variables (`--bg-app`, `--bg-side`, `--bg-hover`, `--bg-active`, `--line`, `--text-1`, `--text-2`, `--text-3`, `--accent`, `--green`, `--dot-idle`, `--radius`, `--font-sans`, `--text-size`) and disable transitions under both `:root[data-reduce-motion]` and `@media (prefers-reduced-motion: reduce)`.
 
 ## 3. Use `window.openremote` Correctly
 
@@ -37,6 +37,7 @@ Every JS plugin runs inside `<iframe sandbox="allow-scripts">` with opaque `"nul
   - Scope secrets to a URL setting using `"sendTo": "base_url"` in `contributes.settings`.
   - For localhost / private-network APIs (e.g. local Whisper or Ollama), declare a `string` setting for the base URL and tell the user in `help` to save it explicitly (or click **Use default**), since manifest defaults never bypass SSRF protection.
 - **Microphone (`microphone` power)**: call `navigator.mediaDevices.getUserMedia({ audio: true })` and call `track.stop()` on every track in `finally`.
+- **Phones**: give buttons and fields `min-height: 44px` under `[data-phone]`. Offer choices with `openremote.sheet?.({ title, items })` (a sheet on a phone, a menu elsewhere) instead of drawing a menu, and use `openremote.haptic?.('confirm')` sparingly. For the whole screen, add a viewport meta with `viewport-fit=cover` and pad with `max(var(--safe-bottom), var(--keyboard-height))`. See `docs/js-plugins.md`, On a phone.
 - **UI feedback**: use `openremote.ui.toast(text)` (<= 280 chars), `openremote.ui.openView(id)`, and `openremote.ui.openSettings()`.
 
 ## 4. Verify Before Finishing

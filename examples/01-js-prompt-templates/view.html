@@ -2,36 +2,22 @@
 <html lang="en">
 <head>
   <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, viewport-fit=cover" />
   <title>Prompt Templates</title>
   <style>
-    body { padding: 16px; }
-    header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; gap: 8px; }
+    body { padding: 16px 16px calc(16px + max(var(--safe-bottom, 0px), var(--keyboard-height, 0px))); }
+    header { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 12px; }
     h1 { margin: 0; font-size: 16px; font-weight: 600; }
-    p.sub { margin: 0 0 14px; color: var(--text-2); }
-    button {
-      background: var(--bg-side);
-      color: var(--text-1);
-      border: 1px solid var(--line);
-      border-radius: var(--radius, 6px);
-      padding: 6px 10px;
-      cursor: pointer;
-      transition: background 120ms ease;
-    }
-    button:hover { background: var(--bg-hover); }
-    :root[data-reduce-motion] button,
-    @media (prefers-reduced-motion: reduce) {
-      button { transition: none; }
-    }
-    .card {
-      border: 1px solid var(--line);
-      border-radius: var(--radius, 6px);
-      background: var(--bg-side);
-      padding: 12px;
-      margin-bottom: 10px;
-    }
-    .title { font-weight: 600; margin-bottom: 4px; display: flex; justify-content: space-between; align-items: center; }
-    .badge { color: var(--green); font-size: 11px; font-weight: 500; }
-    .body { color: var(--text-2); white-space: pre-wrap; margin: 0; }
+    button { min-height: 28px; padding: 0 12px; border: 0; border-radius: var(--radius, 6px); background: var(--bg-hover); color: var(--text-1); font: inherit; cursor: pointer; }
+    button:hover { background: var(--bg-active); }
+    .sub, .body, .active { color: var(--text-2); }
+    .sub { margin: 0 0 20px; }
+    .item { margin-bottom: 20px; }
+    .title { display: flex; justify-content: space-between; gap: 12px; font-weight: 600; }
+    .active { font-weight: 400; }
+    .body { margin: 2px 0 0; }
+    /* A finger needs more room than a pointer. */
+    [data-phone] :is(button, input) { min-height: 44px; }
   </style>
 </head>
 <body>
@@ -39,8 +25,8 @@
     <h1>Prompt Templates</h1>
     <button id="open-settings" type="button">Plugin Settings</button>
   </header>
-  <p class="sub">Click the magic-wand button in any composer to insert your active template.</p>
-  <div id="cards"></div>
+  <p class="sub">The wand button in any composer inserts your active template.</p>
+  <div id="items"></div>
 
   <script>
     'use strict'
@@ -66,27 +52,27 @@
     async function render() {
       const { values } = await or.settings.get()
       const active = values.default_template || 'review'
-      const host = document.getElementById('cards')
+      const host = document.getElementById('items')
       host.replaceChildren()
       for (const item of ITEMS) {
-        const card = document.createElement('div')
-        card.className = 'card'
+        const row = document.createElement('div')
+        row.className = 'item'
         const head = document.createElement('div')
         head.className = 'title'
         const label = document.createElement('span')
         label.textContent = item.title
         head.append(label)
         if (item.key === active) {
-          const badge = document.createElement('span')
-          badge.className = 'badge'
-          badge.textContent = 'Active in composer'
-          head.append(badge)
+          const mark = document.createElement('span')
+          mark.className = 'active'
+          mark.textContent = 'Active in composer'
+          head.append(mark)
         }
         const body = document.createElement('p')
         body.className = 'body'
         body.textContent = item.text
-        card.append(head, body)
-        host.append(card)
+        row.append(head, body)
+        host.append(row)
       }
     }
 

@@ -2,39 +2,19 @@
 <html lang="en">
 <head>
   <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, viewport-fit=cover" />
   <title>API Status</title>
   <style>
-    body { padding: 16px; }
-    .row { display: flex; gap: 8px; align-items: center; margin-bottom: 12px; }
-    input {
-      flex: 1;
-      background: var(--bg-side);
-      color: var(--text-1);
-      border: 1px solid var(--line);
-      border-radius: var(--radius, 6px);
-      padding: 6px 10px;
-      font: inherit;
-    }
-    button {
-      background: var(--bg-side);
-      color: var(--text-1);
-      border: 1px solid var(--line);
-      border-radius: var(--radius, 6px);
-      padding: 6px 12px;
-      cursor: pointer;
-    }
-    button:hover { background: var(--bg-hover); }
-    pre {
-      background: var(--bg-side);
-      border: 1px solid var(--line);
-      border-radius: var(--radius, 6px);
-      padding: 12px;
-      overflow: auto;
-      max-height: 420px;
-      white-space: pre-wrap;
-      word-break: break-word;
-    }
-    .meta { color: var(--text-3); font-size: 12px; margin-bottom: 10px; }
+    body { padding: 16px 16px calc(16px + max(var(--safe-bottom, 0px), var(--keyboard-height, 0px))); }
+    .row { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+    input { flex: 1; min-width: 0; min-height: 28px; padding: 0 10px; border: 1px solid var(--line); border-radius: var(--radius, 6px); background: transparent; color: var(--text-1); font: inherit; }
+    button { min-height: 28px; padding: 0 12px; border: 0; border-radius: var(--radius, 6px); background: var(--bg-hover); color: var(--text-1); font: inherit; cursor: pointer; }
+    button:hover { background: var(--bg-active); }
+    pre { margin: 0; padding: 12px; overflow: auto; border-radius: var(--radius, 6px); background: var(--bg-side); white-space: pre-wrap; overflow-wrap: anywhere; }
+    .meta { margin-bottom: 10px; color: var(--text-2); }
+    /* A finger needs more room than a pointer. */
+    [data-phone] :is(button, input) { min-height: 44px; }
+    [data-phone] .row input { flex-basis: 100%; }
   </style>
 </head>
 <body>

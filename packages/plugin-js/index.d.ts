@@ -75,11 +75,45 @@ export interface OpenRemoteFetchInit {
   timeoutMs?: number;
 }
 
+/** Where the page stands. Every number is in CSS pixels. */
+export interface PluginLayout {
+  /** The phone app, or the web console in a phone's width. */
+  readonly phone: boolean;
+  /** What the system bars cover of this page. 0 unless it asks for the whole screen with `viewport-fit=cover`. */
+  readonly safeArea: { readonly top: number; readonly right: number; readonly bottom: number; readonly left: number };
+  /** How much of the page the keyboard covers. 0 unless the page asks for the whole screen. */
+  readonly keyboard: number;
+  /** Ordinary text: 16 on a phone, 13 on a desktop. */
+  readonly textSize: number;
+}
+
+export type HapticKind = 'tick' | 'confirm' | 'success' | 'warning';
+
+export interface SheetItem {
+  id: string;
+  label: string;
+  hint?: string;
+  icon?: PluginIconName;
+  /** Marks a choice; `true` is the current one. */
+  checked?: boolean;
+  danger?: boolean;
+  disabled?: boolean;
+}
+
 export interface OpenRemoteBridge {
   readonly version: 1;
   readonly plugin: OpenRemotePluginInfo | null;
   readonly place: 'background' | 'view' | null;
   readonly view: string | null;
+
+  /** Missing in an RMA from before it, like `onLayout`, `haptic` and `sheet`. */
+  readonly layout?: PluginLayout;
+  /** Called on each change. Answers a function that stops listening. */
+  onLayout?(handler: (layout: PluginLayout) => void): () => void;
+  /** A small tap in the hand. Nothing happens where the device has none. */
+  haptic?(kind?: HapticKind): Promise<void>;
+  /** A list of choices: a sheet on a phone, a menu elsewhere. Answers the chosen `id`, or null. */
+  sheet?(options: { title?: string; items: SheetItem[] }): Promise<string | null>;
 
   readonly composer: {
     onClick(handler: (detail: ComposerClickEvent) => void | Promise<void>): () => void;
