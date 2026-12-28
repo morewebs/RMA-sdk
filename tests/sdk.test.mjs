@@ -567,7 +567,7 @@ function pngHeader(width, height) {
 
 test('validator holds "requires" to the feature words the host knows', (t) => {
   const { check } = pluginFolder(t);
-  for (const requires of [undefined, [], ['turn_hooks'], ['turn_hooks', 'harness_icon']]) {
+  for (const requires of [undefined, [], ['turn_hooks'], ['turn_hooks', 'harness_icon'], ['voice_models']]) {
     const res = check({ requires });
     assert.equal(res.ok, true, `${JSON.stringify(requires)}: ${JSON.stringify(res.errors)}`);
   }
@@ -832,5 +832,22 @@ esac`,
     if (run.error?.code === 'ENOENT') return t.skip('no sh on this computer');
     assert.equal(run.status, 0, run.stdout + run.stderr);
     assert.match(readFileSync(join(outDir, built), 'utf8'), /moved target=\/target/);
+  }
+});
+
+test('validator keeps voice powers to js and process plugins', (t) => {
+  const { check, write } = pluginFolder(t);
+  write('main.js', '// ok');
+  const powers = ['speech_to_text', 'text_to_speech'];
+  const js = check({ runtime: 'js', entry: 'main.js', powers });
+  assert.equal(js.ok, true, JSON.stringify(js.errors));
+  const content = check({ runtime: 'content', powers });
+  assert.equal(content.errors.filter((e) => e.includes('js and process')).length, 2, JSON.stringify(content.errors));
+});
+
+test('validator reserves the name of every built-in App', (t) => {
+  const { check } = pluginFolder(t);
+  for (const name of ['claude', 'codex', 'grok', 'pi', 'opencode', 'agy', 'kilo', 'muse', 'freehand', 'stage']) {
+    assert.ok(check({ name }).errors.some((e) => e.includes('reserved')), name);
   }
 });

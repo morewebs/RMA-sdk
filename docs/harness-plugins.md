@@ -62,7 +62,7 @@ Declare the harness in the top-level `harness` block (`contributes.harnesses` is
 ```
 
 Key manifest rules:
-- `harness.id` cannot collide with built-in IDs (`claude`, `codex`, `grok`, `pi`, `opencode`, `agy`) or `stage`.
+- `harness.id` cannot collide with built-in IDs (`claude`, `codex`, `grok`, `pi`, `opencode`, `agy`, `kilo`, `muse`, `freehand`) or `stage`.
 - `harness.driver` supports `windows`/`win32`, `macos`/`darwin`, `linux`, `default` - all confined relative paths inside the plugin folder.
 - Ship the drivers in the [per-platform layout](marketplaces-and-testing.md#shipping-per-platform-binaries).
 - Unlike `process` tool plugins, a harness driver **inherits the user's full environment** (no daemon token or Cloud secrets).

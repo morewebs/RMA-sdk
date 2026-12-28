@@ -5,7 +5,7 @@ description: Integrate a new coding agent CLI into RMA either as a custom Harnes
 
 # Adding a Custom Harness or ACP Agent to RMA
 
-Read [`../rma-develop/references/contracts.md`](../rma-develop/references/contracts.md) for reserved harness IDs (`claude`, `codex`, `grok`, `pi`, `opencode`, `agy`, `stage`).
+Read [`../rma-develop/references/contracts.md`](../rma-develop/references/contracts.md) for reserved harness IDs (`claude`, `codex`, `grok`, `pi`, `opencode`, `agy`, `kilo`, `muse`, `freehand`, `stage`).
 
 ## 1. Choose Declarative ACP vs Custom Harness Plugin
 

@@ -111,7 +111,7 @@
                     "type": "array",
                     "items": {
                       "type": "string",
-                      "enum": ["run_programs", "read_chats", "agent_tools", "network", "microphone"]
+                      "enum": ["run_programs", "read_chats", "agent_tools", "network", "microphone", "speech_to_text", "text_to_speech"]
                     }
                   },
                   "icon": {

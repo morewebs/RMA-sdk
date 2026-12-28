@@ -27,7 +27,7 @@ Single source of truth for exact runtime identifiers and validation bounds check
 
 ## Naming & Budget Caps
 
-- Plugin `name` and `harness.id`: `^[a-z][a-z0-9-]{0,63}$`. Reserved (refused): `stage`, `claude`, `codex`, `grok`, `pi`, `opencode`, `agy`.
+- Plugin `name` and `harness.id`: `^[a-z][a-z0-9-]{0,63}$`. Reserved (refused): `stage`, `claude`, `codex`, `grok`, `pi`, `opencode`, `agy`, `kilo`, `muse`, `freehand`.
 - `contributes` keys: ONLY `tools`, `composer_inputs`, `views`, `settings`, `hooks` (`harnesses` is refused; use top-level `harness`).
 - Agent tools (`process` and `wasm` only):
   - Max **16 tools** per plugin
@@ -51,6 +51,7 @@ Single source of truth for exact runtime identifiers and validation bounds check
 - `agent_tools` (auto-implied by `contributes.tools`; gates `chats/start`, `chats/prompt`/`steer`, `chats/stop`, harness `openremote` MCP server)
 - `network` (WASM `openremote::{http,take}`, JS `openremote.fetch`)
 - `microphone` (JS `navigator.mediaDevices.getUserMedia({ audio: true })`)
+- `speech_to_text`, `text_to_speech` (`js` and `process` only; the user's voice models, `requires: ["voice_models"]`: JS `openremote.models.*`, process `models/*`)
 
 ## Built-In Console Icons (Case & Dashes Ignored)
 

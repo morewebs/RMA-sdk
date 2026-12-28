@@ -9,7 +9,7 @@ Machine-readable JSON Schema: [`schemas/openremote.schema.json`](../schemas/open
 | Field | Required | Rules |
 |---|---|---|
 | `api` | Yes | Must be integer `1`. |
-| `name` | Yes (here or in `.claude-plugin/plugin.json`) | Lowercase kebab-case (`^[a-z][a-z0-9-]{0,63}$`). Cannot be `stage` or a built-in harness id (`claude`, `codex`, `grok`, `pi`, `opencode`, `agy`). |
+| `name` | Yes (here or in `.claude-plugin/plugin.json`) | Lowercase kebab-case (`^[a-z][a-z0-9-]{0,63}$`). Cannot be `stage` or a built-in harness id (`claude`, `codex`, `grok`, `pi`, `opencode`, `agy`, `kilo`, `muse`, `freehand`). |
 | `version` | No, but ship one | Shown during install review. RMA offers an update only when the version differs, so [bump it with every shipped change](marketplaces-and-testing.md#bump-the-version-on-every-shipped-change). |
 | `min_version` | No | The oldest RMA the plugin works in, as a plain `X.Y.Z` (see [`min_version`](#min_version)). |
 | `requires` | No | List of host feature words the plugin cannot run without (see [`requires`](#requires)). |
@@ -43,6 +43,7 @@ Machine-readable JSON Schema: [`schemas/openremote.schema.json`](../schemas/open
 | `turn_hooks` | Send `chat/turn_start` and `chat/turn_end` to a plugin with `contributes.hooks` |
 | `tool_hooks` | Send `chat/session_start`, `chat/tool_start` and `chat/tool_end` as well |
 | `harness_icon` | Show a harness's own [`icon`](harness-plugins.md#icon) |
+| `voice_models` | Give a plugin the user's voice models: the powers `speech_to_text` and `text_to_speech`, and their calls |
 
 - A word the host does not know means the plugin is refused at review, with a sentence saying it needs a newer RMA and naming the word.
 - No field means no requirement. Anything that is not a list of strings is refused.
@@ -65,6 +66,8 @@ RMA enforces a **review-and-pin trust model**:
 | `agent_tools` | Give agents tools, and start, steer and stop chats | Non-empty `contributes.tools` | Exposing MCP tools, `chats/start`, `chats/prompt`/`steer`, `chats/stop`, harness `openremote` MCP server |
 | `network` | Reach the internet | - | WASM `openremote::{http,take}`, JS `openremote.fetch` |
 | `microphone` | Use the microphone | - | Adding `allow="microphone *"` to JS plugin iframes |
+| `speech_to_text` | Turn speech into text with your voice models | - | JS `openremote.models.transcribe`, process `models/transcribe`. `js` and `process` only |
+| `text_to_speech` | Read text aloud with your voice models | - | JS `openremote.models.speak`, process `models/speak`. `js` and `process` only |
 
 ## `contributes` Validation Rules & Hard Limits
 

@@ -8,7 +8,12 @@ export type PluginPower =
   | 'read_chats'
   | 'agent_tools'
   | 'network'
-  | 'microphone';
+  | 'microphone'
+  | 'speech_to_text'
+  | 'text_to_speech';
+
+/** The two kinds of voice model a plugin can be given. */
+export type VoiceModelKind = 'speech_to_text' | 'text_to_speech';
 
 export type PluginIconName =
   | 'microphone'
@@ -148,6 +153,18 @@ export interface OpenRemoteBridge {
     request<T = unknown>(name: string, params?: Record<string, unknown>): Promise<T>;
   };
 
+  /** The user's voice models. Missing in an RMA from before `voice_models`. */
+  readonly models?: {
+    transcribe(options: {
+      audio: Blob | File | ArrayBuffer | ArrayBufferView;
+      mime?: string;
+      language?: string;
+      prompt?: string;
+    }): Promise<{ text: string; model: string }>;
+    speak(options: { text: string; voice?: string }): Promise<{ audio: Blob; mime: string; model: string }>;
+    chosen(kind: VoiceModelKind): Promise<{ model: string }>;
+  };
+
   readonly settings: {
     get(): Promise<PluginSettingsSnapshot>;
     onChange(handler: (snapshot: PluginSettingsSnapshot) => void): () => void;
@@ -157,6 +174,7 @@ export interface OpenRemoteBridge {
     toast(text: string): Promise<void>;
     openView(viewId?: string | null): Promise<void>;
     openSettings(): Promise<void>;
+    connectModels?(kind: VoiceModelKind): Promise<void>;
   };
 
   readonly files: {

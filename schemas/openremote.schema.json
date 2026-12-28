@@ -34,7 +34,7 @@
     "name": {
       "type": "string",
       "pattern": "^[a-z][a-z0-9-]{0,63}$",
-      "description": "Plugin id: lowercase letters, digits, and dashes, starting with a letter, up to 64 chars. Cannot be 'stage' or a built-in harness id (claude, codex, grok, pi, opencode, agy, muse). Required unless provided by .claude-plugin/plugin.json."
+      "description": "Plugin id: lowercase letters, digits, and dashes, starting with a letter, up to 64 chars. Cannot be 'stage' or a built-in harness id (claude, codex, grok, pi, opencode, agy, kilo, muse, freehand). Required unless provided by .claude-plugin/plugin.json."
     },
     "version": {
       "type": "string",
@@ -95,7 +95,9 @@
           "read_chats",
           "agent_tools",
           "network",
-          "microphone"
+          "microphone",
+          "speech_to_text",
+          "text_to_speech"
         ]
       },
       "description": "Permissions approved by the user at install and pinned in the install record."

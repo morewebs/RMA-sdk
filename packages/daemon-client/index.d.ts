@@ -33,6 +33,8 @@ export interface HealthResponse {
 export interface Session {
   id: string;
   harness: string;
+  /** The added App account the chat runs on. Absent for the App's existing sign-in. */
+  app_account_id?: string | null;
   status: 'starting' | 'working' | 'waiting' | 'idle' | 'stopped' | 'failed';
   title?: string | null;
   workspace?: string | null;
@@ -130,6 +132,8 @@ export interface BotSummary {
   id: string;
   name: string;
   harness_id: string;
+  /** The added App account the bot runs on. Absent for the App's existing sign-in. */
+  app_account_id?: string | null;
   handle?: string | null;
   memory_mode?: 'openremote' | 'harness_native';
   enabled?: boolean;
@@ -280,6 +284,10 @@ export class OpenRemoteClient {
 
   readonly automations: {
     list(): Promise<Record<string, unknown>[]>;
+    /**
+     * Creates or edits a rule. `app_account_id` picks an added App account, null
+     * the App's existing sign-in; an edit that leaves it out keeps the rule's.
+     */
     create(rule: Record<string, unknown>): Promise<Record<string, unknown>>;
     remove(id: string): Promise<Record<string, unknown>>;
     setEnabled(id: string, enabled: boolean, options?: RequestIdOptions): Promise<Record<string, unknown>>;

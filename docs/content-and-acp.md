@@ -69,7 +69,7 @@ Create or edit `<data_dir>/acp-harnesses.json` (default `~/.openremote/acp-harne
 ```
 
 Rules:
-- `id`: unique lowercase kebab-case <= 64 chars; cannot collide with built-in App IDs (`claude`, `codex`, `grok`, `pi`, `opencode`, `agy`).
+- `id`: unique lowercase kebab-case <= 64 chars; cannot collide with built-in App IDs (`claude`, `codex`, `grok`, `pi`, `opencode`, `agy`, `muse`, `freehand`).
 - `command`: executable name on PATH or absolute path.
 - `args` / `env`: optional CLI flags and extra environment variables.
 - **Live update via API or UI**: save via Settings > ACP or `PUT /acp/harnesses` (`client.acp.save(harnesses)`), which writes `<data_dir>/acp-harnesses.json` and reprobes Apps immediately (or edit `<data_dir>/acp-harnesses.json` on disk and restart the daemon).

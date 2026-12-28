@@ -87,6 +87,16 @@ Writing to a composer requires an active **click grant** created when the user c
 - Call `navigator.mediaDevices.getUserMedia({ audio: true })` directly inside your frame.
 - Always stop every track (`stream.getTracks().forEach((t) => t.stop())`) immediately when recording ends so the OS mic indicator turns off.
 
+### Voice Models (`speech_to_text` / `text_to_speech` powers)
+The user connects voice models once, in Models. RMA picks the model: the one chosen for your plugin, otherwise the default. You learn its name, never its address or key. Add `"requires": ["voice_models"]` to `openremote.json`, so an older RMA says it is too old.
+
+- `openremote.models.transcribe({ audio, mime, language, prompt })` (`speech_to_text`) -> `{ text, model }`. `audio` is a `Blob`, `File` or bytes, up to 25 MB, as WebM, Ogg, MP4, MP3, WAV or FLAC. `mime` is needed only for bytes. `language` (a two-letter code) and `prompt` (words to expect) may be left out.
+- `openremote.models.speak({ text, voice })` (`text_to_speech`) -> `{ audio, mime, model }`, with `audio` a `Blob` of up to 25 MB. `voice` is the server's own name for one, and may be left out.
+- `openremote.models.chosen(kind)` (the kind's power) -> `{ model }`, the model a call would use now. `kind` is `'speech_to_text'` or `'text_to_speech'`. Ask before you record.
+- `openremote.ui.connectModels(kind)` (the kind's power) -> opens Models, where the user chooses or connects one.
+
+A call waits up to 300 seconds. Two failures carry a `code`: `no_model` when nothing is chosen, and `model_unavailable` when the chosen model can't be used until the user changes something.
+
 ### Settings, Files & Console UI
 - `openremote.settings.get()` -> `{ values, secrets }` (every secret is `'set'` or `'unset'`, never its raw value)
 - `openremote.settings.onChange(handler)` -> notified whenever the user saves plugin settings

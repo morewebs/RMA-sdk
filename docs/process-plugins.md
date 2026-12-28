@@ -105,7 +105,7 @@ Reply with any JSON value in `result`. For work lasting longer than 60 seconds, 
 ```
 Never log secrets.
 
-### 6. Calling Back Into RMA (`chats/*`, Plugin -> RMA)
+### 6. Calling Back Into RMA (`chats/*` and `models/*`, Plugin -> RMA)
 Each call is checked against the plugin's approved install record (and project scope if project-installed); missing powers fail with JSON-RPC error `-32003`:
 
 | Method | Required Power | Params | Result |
@@ -115,6 +115,11 @@ Each call is checked against the plugin's approved install record (and project s
 | `chats/start` | `agent_tools` | `{"harness","workspace"?,"model"?,"effort"?,"prompt"?}` | `{"chat": "<new-id>"}` |
 | `chats/prompt` | `agent_tools` | `{"chat": "<id>", "text": "..."}` | `{"queued": true}` |
 | `chats/stop` | `agent_tools` | `{"chat": "<id>"}` | `{"stopped": true}` |
+| `models/transcribe` | `speech_to_text` | `{"audio","mime"?,"language"?,"prompt"?}` | `{"text","model"}` |
+| `models/speak` | `text_to_speech` | `{"text","voice"?}` | `{"audio","mime","model"}` |
+| `models/chosen` | the kind's | `{"kind": "speech_to_text"}` or `{"kind": "text_to_speech"}` | `{"model"}`: the one a call would use now |
+
+`models/*` use the voice model the user chose in Models. `audio` is base64, up to 10 MB before encoding, because a line holds at most 16 MiB. `mime` is `audio/webm` when left out. A call can take 300 seconds. List `voice_models` in [`requires`](manifest-reference.md#requires).
 
 ## Turn Hooks
 

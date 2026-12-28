@@ -7,10 +7,18 @@
 import { existsSync, readFileSync, realpathSync, statSync, readdirSync } from 'node:fs';
 import { join, resolve, sep } from 'node:path';
 
-export const BUILTIN_HARNESS_IDS = new Set(['claude', 'codex', 'grok', 'pi', 'opencode', 'agy']);
+export const BUILTIN_HARNESS_IDS = new Set([
+  'claude', 'codex', 'grok', 'pi', 'opencode', 'agy', 'kilo', 'muse', 'freehand',
+]);
+// An ACP entry may take the id 'kilo': the daemon does not reserve it there.
+export const RESERVED_ACP_IDS = new Set([...BUILTIN_HARNESS_IDS].filter((id) => id !== 'kilo'));
 export const RESERVED_PLUGIN_NAMES = new Set(['stage', ...BUILTIN_HARNESS_IDS]);
 export const VALID_RUNTIMES = new Set(['process', 'wasm', 'js', 'content']);
-export const VALID_POWERS = new Set(['run_programs', 'read_chats', 'agent_tools', 'network', 'microphone']);
+export const VALID_POWERS = new Set([
+  'run_programs', 'read_chats', 'agent_tools', 'network', 'microphone', 'speech_to_text', 'text_to_speech',
+]);
+// The user's voice models: only a plugin with a page or a program can call them.
+export const VOICE_POWERS = new Set(['speech_to_text', 'text_to_speech']);
 export const VALID_VIEW_PLACES = new Set(['sidebar', 'machines', 'settings']);
 export const VALID_CONTRIBUTION_KEYS = new Set(['tools', 'composer_inputs', 'views', 'settings', 'hooks']);
 // The hooks, and the feature word a plugin that declares one requires.
@@ -24,7 +32,7 @@ export const HOOK_REQUIRES = {
 export const VALID_HOOKS = new Set(Object.keys(HOOK_REQUIRES));
 export const VALID_SETTING_TYPES = new Set(['string', 'secret', 'boolean', 'number', 'enum']);
 // Feature words a plugin's "requires" may name. The daemon refuses any other.
-export const KNOWN_REQUIRES = new Set(['turn_hooks', 'tool_hooks', 'harness_icon']);
+export const KNOWN_REQUIRES = new Set(['turn_hooks', 'tool_hooks', 'harness_icon', 'voice_models']);
 // Variables a harness's accounts may neither set nor remove, in any case.
 export const RESERVED_ACCOUNT_ENV = new Set([
   'PATH', 'HOME', 'USERPROFILE', 'HOMEDRIVE', 'HOMEPATH', 'APPDATA', 'LOCALAPPDATA', 'PROGRAMDATA',
@@ -327,6 +335,8 @@ export function validatePluginDir(pluginDir, options = {}) {
       for (const p of manifest.powers) {
         if (!VALID_POWERS.has(p)) {
           errors.push(`Unknown power '${p}' in powers`);
+        } else if (VOICE_POWERS.has(p) && (runtime === 'wasm' || runtime === 'content')) {
+          errors.push(`Power '${p}' is for js and process plugins`);
         }
       }
     }
@@ -754,7 +764,7 @@ export function validateAcpConfigFile(filePath) {
   for (const [i, item] of items.entries()) {
     if (!item?.id || !KEBAB_RE.test(item.id) || item.id.length > 64) {
       errors.push(`harnesses[${i}].id must be lowercase kebab-case <= 64 chars`);
-    } else if (RESERVED_PLUGIN_NAMES.has(item.id)) {
+    } else if (RESERVED_ACP_IDS.has(item.id)) {
       errors.push(`harnesses[${i}].id '${item.id}' collides with a built-in RMA harness`);
     } else if (seen.has(item.id)) {
       errors.push(`Duplicate ACP harness id '${item.id}'`);
