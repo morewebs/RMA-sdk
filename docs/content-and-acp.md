@@ -36,7 +36,7 @@ RMA's daemon discovers `SKILL.md` files (YAML frontmatter `name` + `description`
 - `{home, project}/.claude/skills/`
 - `{home, project}/.codex/skills/`
 
-You can inspect and toggle discovered skills via `GET /skills` and `POST /skills/toggle` (or `client.skills.list()` / `client.skills.toggle(name, enabled)`).
+You can inspect and toggle discovered skills via `GET /skills` and `POST /skills/toggle` (or `client.skills.list()` / `client.skills.toggle(id, enabled)`, with the `id` from the list).
 
 RMA also hot-reloads custom `/` commands and `@` agents whenever command/skill folders change (300 ms debounce advancing `commands_rev` in `GET /capabilities`).
 
@@ -72,7 +72,7 @@ Rules:
 - `id`: unique lowercase kebab-case <= 64 chars; cannot collide with built-in App IDs (`claude`, `codex`, `grok`, `pi`, `opencode`, `agy`, `muse`, `freehand`).
 - `command`: executable name on PATH or absolute path.
 - `args` / `env`: optional CLI flags and extra environment variables.
-- **Live update via API or UI**: save via Settings > ACP or `PUT /acp/harnesses` (`client.acp.save(harnesses)`), which writes `<data_dir>/acp-harnesses.json` and reprobes Apps immediately (or edit `<data_dir>/acp-harnesses.json` on disk and restart the daemon).
+- **Live update via API or UI**: save via **Settings > Apps > Add another App** or `PUT /acp/harnesses` (`client.acp.save(harnesses)`), which writes `<data_dir>/acp-harnesses.json` and reprobes Apps immediately (or edit `<data_dir>/acp-harnesses.json` on disk and restart the daemon).
 
 Validate before saving:
 ```sh

@@ -121,11 +121,24 @@ export interface SseEvent<T = unknown> {
   data: T;
 }
 
-export interface MachineView {
+export interface Machine {
   id: string;
   name: string;
+  platform: string;
   status: string;
+  /** True for the computer the service runs on. */
+  this_machine: boolean;
   [key: string]: unknown;
+}
+
+/** A machine with its Apps and chats, as the grid shows it. */
+export interface MachineView {
+  machine: Machine;
+  harnesses: Record<string, unknown>[];
+  sessions: Session[];
+  presence: boolean[];
+  installable: Record<string, unknown>[];
+  install_command?: string;
 }
 
 export interface BotSummary {
@@ -167,11 +180,51 @@ export interface InstalledPlugin {
   [key: string]: unknown;
 }
 
-export interface Receipt {
+/** A built-in App, as the plugin list names it. */
+export interface BuiltinPlugin {
+  id: string;
+  name: string;
+  kind: string;
+  available: boolean;
+  enabled: boolean;
+  version?: string | null;
+}
+
+export interface PluginListResponse {
+  builtin: BuiltinPlugin[];
+  installed: InstalledPlugin[];
+  /** Plugins in a project's repository that wait for this machine's review. */
+  found: Record<string, unknown>[];
+  /** Plugins from your other devices that wait for this machine's review. */
+  global_pending: Record<string, unknown>[];
+}
+
+export type PluginSource =
+  | { kind: 'folder'; path: string }
+  | { kind: 'git'; url: string }
+  | { kind: 'archive'; location: string }
+  | { kind: 'marketplace'; marketplace: string; plugin: string; approve_command?: string }
+  | { kind: 'project'; project: string; name: string }
+  | { kind: 'account'; id: string };
+
+export interface InstallStagedOptions extends RequestIdOptions {
+  scope?: 'global' | 'machine' | 'project_local' | 'project';
+  /** The project's id, for the two project scopes. */
+  project?: string;
+}
+
+export interface SkillListResponse {
+  project: string | null;
+  skills: Record<string, unknown>[];
+  [key: string]: unknown;
+}
+
+/** What became of a change, under its request id. */
+export interface Receipt<T = unknown> {
   request_id: string;
   session_id?: string | null;
   status: 'accepted' | 'completed' | 'failed' | 'unknown';
-  result?: unknown;
+  result?: T;
   error?: string | null;
 }
 
@@ -212,17 +265,17 @@ export class OpenRemoteClient {
     list(): Promise<Session[]>;
     create(options: CreateChatOptions): Promise<Session>;
     get(id: string): Promise<Session>;
-    delete(id: string): Promise<Record<string, unknown>>;
-    send(id: string, text: string, options?: SendChatOptions): Promise<Record<string, unknown>>;
-    queue(id: string, text: string, options?: RequestIdOptions): Promise<Record<string, unknown>>;
-    steer(id: string, text: string, options?: RequestIdOptions): Promise<Record<string, unknown>>;
+    delete(id: string): Promise<null>;
+    send(id: string, text: string, options?: SendChatOptions): Promise<Receipt>;
+    queue(id: string, text: string, options?: RequestIdOptions): Promise<Receipt<Session>>;
+    steer(id: string, text: string, options?: RequestIdOptions): Promise<Receipt>;
     interrupt(id: string, options?: RequestIdOptions): Promise<Receipt>;
     stop(id: string, options?: StopChatOptions): Promise<Session>;
     resume(id: string, options?: RequestIdOptions): Promise<Session>;
     setSettings(id: string, settings: ChatSettingsPatch, options?: RequestIdOptions): Promise<Session>;
-    rename(id: string, title: string, options?: RequestIdOptions): Promise<Session>;
+    rename(id: string, title: string, options?: RequestIdOptions): Promise<Receipt<Session>>;
     fork(id: string, options: ForkChatOptions): Promise<Session>;
-    snapshots(id: string): Promise<TurnSnapshot[]>;
+    snapshots(id: string): Promise<{ session_id: string; snapshots: TurnSnapshot[] }>;
     revert(
       id: string,
       turnId: string,
@@ -244,7 +297,7 @@ export class OpenRemoteClient {
 
   readonly harnesses: {
     models(id: string): Promise<Record<string, unknown>[]>;
-    refreshCatalog(id: string): Promise<Record<string, unknown>>;
+    refreshCatalog(id: string, options?: RequestIdOptions): Promise<Record<string, unknown>>;
   };
 
   readonly acp: {
@@ -253,33 +306,59 @@ export class OpenRemoteClient {
   };
 
   readonly plugins: {
-    list(): Promise<InstalledPlugin[]>;
-    stage(source: Record<string, unknown>): Promise<Record<string, unknown>>;
-    installStaged(stageId: string, options?: Record<string, unknown>): Promise<InstalledPlugin>;
-    cancelStaged(stageId: string): Promise<Record<string, unknown>>;
-    setEnabled(id: string, enabled: boolean, options?: RequestIdOptions): Promise<InstalledPlugin>;
-    remove(id: string, options?: RequestIdOptions): Promise<Record<string, unknown>>;
+    list(): Promise<PluginListResponse>;
+    stage(
+      source: PluginSource | { request_id?: string; source: PluginSource },
+      options?: RequestIdOptions,
+    ): Promise<Receipt<{ stage_id: string; manifest: Record<string, unknown>; [key: string]: unknown }>>;
+    installStaged(
+      stageId: string,
+      options?: InstallStagedOptions,
+    ): Promise<Receipt<InstalledPlugin>>;
+    cancelStaged(stageId: string, options?: RequestIdOptions): Promise<Receipt>;
+    setEnabled(
+      id: string,
+      enabled: boolean,
+      options?: RequestIdOptions,
+    ): Promise<Receipt<InstalledPlugin>>;
+    remove(id: string, options?: RequestIdOptions): Promise<Receipt<{ removed: string }>>;
     getSettings(id: string): Promise<Record<string, unknown>>;
-    saveSettings(id: string, values: Record<string, unknown>): Promise<Record<string, unknown>>;
+    /** `settings` is `{ values: { key: value } }`. A null puts a value back to its default. */
+    saveSettings(
+      id: string,
+      settings: { values: Record<string, unknown> },
+    ): Promise<Record<string, unknown>>;
     request(id: string, name: string, params?: Record<string, unknown>): Promise<unknown>;
     readFile(id: string, relPath: string): Promise<string>;
   };
 
   readonly marketplaces: {
     list(): Promise<Record<string, unknown>[]>;
-    add(spec: Record<string, unknown>): Promise<Record<string, unknown>>;
+    add(spec: { source: string } & RequestIdOptions, options?: RequestIdOptions): Promise<Record<string, unknown>>;
     catalog(): Promise<Record<string, unknown>>;
-    refresh(name: string): Promise<Record<string, unknown>>;
-    setEnabled(name: string, enabled: boolean): Promise<Record<string, unknown>>;
-    remove(name: string): Promise<Record<string, unknown>>;
+    refresh(name: string, options?: RequestIdOptions): Promise<Record<string, unknown>>;
+    setEnabled(
+      name: string,
+      enabled: boolean,
+      options?: RequestIdOptions,
+    ): Promise<Record<string, unknown>>;
+    remove(name: string, options?: RequestIdOptions): Promise<Record<string, unknown>>;
   };
 
   readonly mcpServers: {
     list(): Promise<Record<string, unknown>[]>;
-    add(server: Record<string, unknown>): Promise<Record<string, unknown>>;
-    remove(id: string): Promise<Record<string, unknown>>;
-    setEnabled(id: string, enabled: boolean): Promise<Record<string, unknown>>;
-    setKey(id: string, key: string, value: string): Promise<Record<string, unknown>>;
+    add(server: Record<string, unknown>, options?: RequestIdOptions): Promise<Record<string, unknown>>;
+    remove(id: string, options?: RequestIdOptions): Promise<Record<string, unknown>>;
+    setEnabled(id: string, enabled: boolean, options?: RequestIdOptions): Promise<Record<string, unknown>>;
+    /** Says that the server's key is in place where the server itself reads it. RMA stores no key. */
+    acknowledgeKey(id: string, options?: RequestIdOptions): Promise<Record<string, unknown>>;
+    /** @deprecated The daemon does not store the key. Use `acknowledgeKey`. */
+    setKey(
+      id: string,
+      key: string,
+      value: string,
+      options?: RequestIdOptions,
+    ): Promise<Record<string, unknown>>;
   };
 
   readonly automations: {
@@ -288,8 +367,8 @@ export class OpenRemoteClient {
      * Creates or edits a rule. `app_account_id` picks an added App account, null
      * the App's existing sign-in; an edit that leaves it out keeps the rule's.
      */
-    create(rule: Record<string, unknown>): Promise<Record<string, unknown>>;
-    remove(id: string): Promise<Record<string, unknown>>;
+    create(rule: Record<string, unknown>, options?: RequestIdOptions): Promise<Record<string, unknown>>;
+    remove(id: string, options?: RequestIdOptions): Promise<Record<string, unknown>>;
     setEnabled(id: string, enabled: boolean, options?: RequestIdOptions): Promise<Record<string, unknown>>;
     run(id: string, options?: RequestIdOptions): Promise<Session>;
     triggerWebhook(
@@ -301,29 +380,30 @@ export class OpenRemoteClient {
 
   readonly projects: {
     list(): Promise<Record<string, unknown>[]>;
-    create(project: Record<string, unknown>): Promise<Record<string, unknown>>;
-    remove(id: string): Promise<Record<string, unknown>>;
+    create(project: Record<string, unknown>, options?: RequestIdOptions): Promise<Record<string, unknown>>;
+    remove(id: string, options?: RequestIdOptions): Promise<Record<string, unknown>>;
   };
 
   readonly skills: {
-    list(): Promise<Record<string, unknown>[]>;
-    toggle(name: string, enabled: boolean): Promise<Record<string, unknown>>;
+    list(): Promise<SkillListResponse>;
+    /** `id` is the skill's id, as `list` gives it. */
+    toggle(id: string, enabled: boolean, options?: { project?: string }): Promise<Record<string, unknown>>;
   };
 
   readonly modelEndpoints: {
     list(): Promise<Record<string, unknown>[]>;
-    create(endpoint: Record<string, unknown>): Promise<Record<string, unknown>>;
+    create(endpoint: Record<string, unknown>, options?: RequestIdOptions): Promise<Record<string, unknown>>;
     remove(id: string): Promise<Record<string, unknown>>;
-    setEnabled(id: string, enabled: boolean): Promise<Record<string, unknown>>;
-    setDefault(spec: Record<string, unknown>): Promise<Record<string, unknown>>;
+    setEnabled(id: string, enabled: boolean, options?: RequestIdOptions): Promise<Record<string, unknown>>;
+    setDefault(spec: Record<string, unknown>, options?: RequestIdOptions): Promise<Record<string, unknown>>;
     models(id: string): Promise<Record<string, unknown>>;
   };
 
   readonly machines: {
     list(): Promise<MachineView[]>;
     get(id: string): Promise<MachineView>;
-    create(machine: Record<string, unknown>): Promise<MachineView>;
-    remove(id: string): Promise<Record<string, unknown>>;
+    create(machine: Record<string, unknown>, options?: RequestIdOptions): Promise<Machine>;
+    remove(id: string, options?: RequestIdOptions): Promise<Record<string, unknown>>;
   };
 
   readonly bots: {

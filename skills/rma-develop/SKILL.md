@@ -35,6 +35,6 @@ A single folder may combine Claude Code content (`skills/`, `commands/`, `agents
 2. Implement the runtime using the matching specialist skill.
 3. Validate statically: `node cli/rma-sdk.mjs validate <plugin-dir>` (must report `[PASS]` with zero errors).
 4. For `process` or `harness` plugins, compile the binary for the target OS and pass `smoke-process` or `smoke-harness`.
-5. For user handoff, provide the exact install path: **Plugins > Install from a file or link > Folder** (or `acp-harnesses.json` / `POST /bots/import` / marketplace repo URL).
+5. For user handoff, provide the exact install path: **Skills & Plugins > Plugins > Install a plugin > Folder** (or `acp-harnesses.json` / `POST /bots/import` / marketplace repo URL).
 
 **Done when:** the manifest validates cleanly, compiled artifacts (if any) pass protocol smoke tests, and every power requested is minimal and accurate.

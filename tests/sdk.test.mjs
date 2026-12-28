@@ -86,6 +86,22 @@ test('validator catches real daemon-rejected mistakes', () => {
       assert.ok(bad.errors.some((e) => e.includes('contributes.harnesses')));
       assert.ok(bad.errors.some((e) => e.includes('must not have a default')));
       assert.ok(bad.errors.some((e) => e.includes('sendTo')));
+
+      const tool = (read_only) => {
+        writeFileSync(
+          join(badDir, 'openremote.json'),
+          JSON.stringify({
+            api: 1,
+            name: 'one-tool',
+            runtime: 'wasm',
+            entry: 'main.js',
+            contributes: { tools: [{ name: 'count', description: 'Counts.', read_only }] },
+          }),
+        );
+        return validatePluginDir(badDir).errors.filter((e) => e.includes('read_only'));
+      };
+      assert.equal(tool('yes').length, 1);
+      assert.deepEqual(tool(true), []);
     } finally {
       rmSync(badDir, { recursive: true, force: true });
     }

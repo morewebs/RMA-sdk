@@ -427,6 +427,9 @@ export function validatePluginDir(pluginDir, options = {}) {
       } else if ([...tool.description].length > 1024) {
         errors.push(`Tool '${tool.name}' description exceeds 1024 characters`);
       }
+      if (tool.read_only !== undefined && typeof tool.read_only !== 'boolean') {
+        errors.push(`Tool '${tool.name}' read_only must be true or false`);
+      }
       const schema = tool.input_schema ?? tool.inputSchema;
       if (schema !== undefined) {
         if (!schema || typeof schema !== 'object' || schema.type !== 'object') {

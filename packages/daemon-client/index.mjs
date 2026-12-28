@@ -34,6 +34,25 @@ function makeRequestId() {
   return `req-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
+/** The caller's own request id, else a fresh one. */
+function requestIdOf(opts) {
+  return opts.requestId ?? opts.request_id ?? makeRequestId();
+}
+
+/** A body that carries a request id, kept when the caller already named one. */
+function withRequestId(body, opts = {}) {
+  const { requestId, request_id: requestIdSnake, ...rest } = body ?? {};
+  return {
+    ...rest,
+    request_id: opts.requestId ?? opts.request_id ?? requestId ?? requestIdSnake ?? makeRequestId(),
+  };
+}
+
+/** A DELETE takes its request id in the address. */
+function requestIdQuery(opts) {
+  return `?request_id=${encodeURIComponent(requestIdOf(opts))}`;
+}
+
 function encodeSegment(value, label) {
   const text = String(value ?? '').trim();
   if (!text) {
@@ -57,7 +76,8 @@ function encodeFilePath(relPath) {
  * Discover a running local RMA daemon's loopback URL and Bearer token in Node.
  *
  * Checks explicit options, environment variables (`RMA_API_URL` /
- * `OPENREMOTE_API_URL`, `RMA_TOKEN` / `OPENREMOTE_TOKEN`, `OPENREMOTE_DATA_DIR`),
+ * `OPENREMOTE_API_URL`, `RMA_TOKEN` / `OPENREMOTE_TOKEN`, `RMA_DATA_DIR` /
+ * `OPENREMOTE_DATA_DIR`),
  * and then `<dataDir>/mcp-port` and `<dataDir>/token` (default `~/.openremote`).
  *
  * @param {{ baseUrl?: string, token?: string, dataDir?: string, env?: Record<string, string | undefined> }} [options]
@@ -73,6 +93,7 @@ export async function discoverDaemon(options = {}) {
 
   const dataDir =
     options.dataDir ??
+    env.RMA_DATA_DIR ??
     env.OPENREMOTE_DATA_DIR ??
     path.join(os.homedir(), '.openremote');
 
@@ -452,9 +473,9 @@ export class OpenRemoteClient {
 
     this.harnesses = {
       models: (id) => this.#requestJson('GET', `/harnesses/${encodeSegment(id, 'harness id')}/models`),
-      refreshCatalog: (id) =>
+      refreshCatalog: (id, opts = {}) =>
         this.#requestJson('POST', `/harnesses/${encodeSegment(id, 'harness id')}/catalog/refresh`, {
-          body: {},
+          body: withRequestId({}, opts),
         }),
     };
 
@@ -465,14 +486,19 @@ export class OpenRemoteClient {
 
     this.plugins = {
       list: () => this.#requestJson('GET', '/plugins'),
-      stage: (source) => this.#requestJson('POST', '/plugins/stage', { body: source }),
+      stage: (source, opts = {}) => {
+        // The whole body, `{ request_id, source }`, was the only form that
+        // worked before 0.2.1 and is still taken.
+        const body = source && typeof source.source === 'object' ? source : { source };
+        return this.#requestJson('POST', '/plugins/stage', { body: withRequestId(body, opts) });
+      },
       installStaged: (stageId, opts = {}) =>
         this.#requestJson('POST', `/plugins/stage/${encodeSegment(stageId, 'stage id')}/install`, {
-          body: opts,
+          body: withRequestId(opts),
         }),
-      cancelStaged: (stageId) =>
+      cancelStaged: (stageId, opts = {}) =>
         this.#requestJson('POST', `/plugins/stage/${encodeSegment(stageId, 'stage id')}/cancel`, {
-          body: {},
+          body: withRequestId({}, opts),
         }),
       setEnabled: (id, enabled, opts = {}) =>
         this.#requestJson('POST', `/plugins/${encodeSegment(id, 'plugin id')}/enabled`, {
@@ -513,40 +539,53 @@ export class OpenRemoteClient {
 
     this.marketplaces = {
       list: () => this.#requestJson('GET', '/marketplaces'),
-      add: (spec) => this.#requestJson('POST', '/marketplaces', { body: spec }),
+      add: (spec, opts = {}) =>
+        this.#requestJson('POST', '/marketplaces', { body: withRequestId(spec, opts) }),
       catalog: () => this.#requestJson('GET', '/marketplaces/catalog'),
-      refresh: (name) =>
+      refresh: (name, opts = {}) =>
         this.#requestJson('POST', `/marketplaces/${encodeSegment(name, 'marketplace name')}/refresh`, {
-          body: {},
+          body: withRequestId({}, opts),
         }),
-      setEnabled: (name, enabled) =>
+      setEnabled: (name, enabled, opts = {}) =>
         this.#requestJson('POST', `/marketplaces/${encodeSegment(name, 'marketplace name')}/enabled`, {
-          body: { enabled: Boolean(enabled) },
+          body: withRequestId({ enabled: Boolean(enabled) }, opts),
         }),
-      remove: (name) =>
+      remove: (name, opts = {}) =>
         this.#requestJson('POST', `/marketplaces/${encodeSegment(name, 'marketplace name')}/remove`, {
-          body: {},
+          body: withRequestId({}, opts),
         }),
     };
 
     this.mcpServers = {
       list: () => this.#requestJson('GET', '/mcp-servers'),
-      add: (server) => this.#requestJson('POST', '/mcp-servers', { body: server }),
-      remove: (id) => this.#requestJson('DELETE', `/mcp-servers/${encodeSegment(id, 'mcp server id')}`),
-      setEnabled: (id, enabled) =>
+      add: (server, opts = {}) =>
+        this.#requestJson('POST', '/mcp-servers', { body: withRequestId(server, opts) }),
+      remove: (id, opts = {}) =>
+        this.#requestJson(
+          'DELETE',
+          `/mcp-servers/${encodeSegment(id, 'mcp server id')}${requestIdQuery(opts)}`,
+        ),
+      setEnabled: (id, enabled, opts = {}) =>
         this.#requestJson('POST', `/mcp-servers/${encodeSegment(id, 'mcp server id')}/enabled`, {
-          body: { enabled: Boolean(enabled) },
+          body: withRequestId({ enabled: Boolean(enabled) }, opts),
         }),
-      setKey: (id, key, value) =>
+      acknowledgeKey: (id, opts = {}) =>
         this.#requestJson('POST', `/mcp-servers/${encodeSegment(id, 'mcp server id')}/key`, {
-          body: { key, value },
+          body: withRequestId({}, opts),
         }),
+      // The daemon never stored a key sent here, so none is sent any more.
+      setKey: (id, _key, _value, opts = {}) => this.mcpServers.acknowledgeKey(id, opts),
     };
 
     this.automations = {
       list: () => this.#requestJson('GET', '/automations'),
-      create: (rule) => this.#requestJson('POST', '/automations', { body: rule }),
-      remove: (id) => this.#requestJson('DELETE', `/automations/${encodeSegment(id, 'automation id')}`),
+      create: (rule, opts = {}) =>
+        this.#requestJson('POST', '/automations', { body: withRequestId(rule, opts) }),
+      remove: (id, opts = {}) =>
+        this.#requestJson(
+          'DELETE',
+          `/automations/${encodeSegment(id, 'automation id')}${requestIdQuery(opts)}`,
+        ),
       setEnabled: (id, enabled, opts = {}) =>
         this.#requestJson('POST', `/automations/${encodeSegment(id, 'automation id')}/enabled`, {
           body: {
@@ -572,26 +611,39 @@ export class OpenRemoteClient {
 
     this.projects = {
       list: () => this.#requestJson('GET', '/projects'),
-      create: (project) => this.#requestJson('POST', '/projects', { body: project }),
-      remove: (id) => this.#requestJson('DELETE', `/projects/${encodeSegment(id, 'project id')}`),
+      create: (project, opts = {}) =>
+        this.#requestJson('POST', '/projects', { body: withRequestId(project, opts) }),
+      remove: (id, opts = {}) =>
+        this.#requestJson(
+          'DELETE',
+          `/projects/${encodeSegment(id, 'project id')}${requestIdQuery(opts)}`,
+        ),
     };
 
     this.skills = {
       list: () => this.#requestJson('GET', '/skills'),
-      toggle: (name, enabled) =>
-        this.#requestJson('POST', '/skills/toggle', { body: { name, enabled: Boolean(enabled) } }),
+      toggle: (id, enabled, opts = {}) =>
+        this.#requestJson('POST', '/skills/toggle', {
+          body: {
+            id,
+            enabled: Boolean(enabled),
+            ...(opts.project ? { project: opts.project } : {}),
+          },
+        }),
     };
 
     this.modelEndpoints = {
       list: () => this.#requestJson('GET', '/model-endpoints'),
-      create: (endpoint) => this.#requestJson('POST', '/model-endpoints', { body: endpoint }),
+      create: (endpoint, opts = {}) =>
+        this.#requestJson('POST', '/model-endpoints', { body: withRequestId(endpoint, opts) }),
       remove: (id) =>
         this.#requestJson('DELETE', `/model-endpoints/${encodeSegment(id, 'model endpoint id')}`),
-      setEnabled: (id, enabled) =>
+      setEnabled: (id, enabled, opts = {}) =>
         this.#requestJson('POST', `/model-endpoints/${encodeSegment(id, 'model endpoint id')}/enabled`, {
-          body: { enabled: Boolean(enabled) },
+          body: withRequestId({ enabled: Boolean(enabled) }, opts),
         }),
-      setDefault: (spec) => this.#requestJson('POST', '/model-endpoints/default', { body: spec }),
+      setDefault: (spec, opts = {}) =>
+        this.#requestJson('POST', '/model-endpoints/default', { body: withRequestId(spec, opts) }),
       models: (id) =>
         this.#requestJson('GET', `/model-endpoints/${encodeSegment(id, 'model endpoint id')}/models`),
     };
@@ -599,8 +651,13 @@ export class OpenRemoteClient {
     this.machines = {
       list: () => this.#requestJson('GET', '/machines'),
       get: (id) => this.#requestJson('GET', `/machines/${encodeSegment(id, 'machine id')}`),
-      create: (machine) => this.#requestJson('POST', '/machines', { body: machine }),
-      remove: (id) => this.#requestJson('DELETE', `/machines/${encodeSegment(id, 'machine id')}`),
+      create: (machine, opts = {}) =>
+        this.#requestJson('POST', '/machines', { body: withRequestId(machine, opts) }),
+      remove: (id, opts = {}) =>
+        this.#requestJson(
+          'DELETE',
+          `/machines/${encodeSegment(id, 'machine id')}${requestIdQuery(opts)}`,
+        ),
     };
 
     this.bots = {

@@ -153,7 +153,7 @@ node cli/rma-sdk.mjs smoke-harness ./my-harness --prompt "hello"
 ```
 
 ### 3. Live Folder Install in RMA
-1. Open RMA -> **Plugins** -> **Install from a file or link** -> **Folder**.
+1. Open RMA -> **Skills & Plugins** -> **Plugins** -> **Install a plugin** -> **Folder**.
 2. Inspect the staged review screen: verify powers, tools, views, composer buttons, and settings match your intent.
 3. For `process` plugins, watch the daemon's stderr for `plugin <id>:` and `plugin <id> [<level>]:` log lines.
 4. For `js` plugins and process plugin views, inspect console DevTools warnings prefixed `[plugin <name>]`.

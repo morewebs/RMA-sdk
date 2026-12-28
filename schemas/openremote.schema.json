@@ -182,6 +182,7 @@
         "one_prompt_at_a_time": { "type": "boolean" },
         "steers_mid_turn": { "type": "boolean" },
         "attachments": { "type": "boolean" },
+        "prompt_on_command_line": { "type": "boolean" },
         "accounts": {
           "type": "object",
           "required": ["home_env", "login", "status", "logout", "sign_in"],

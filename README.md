@@ -43,7 +43,7 @@ node cli/rma-sdk.mjs validate-skills ./skills
 
 ### 4. Install Locally in RMA
 
-Open **Plugins > Install from a file or link > Folder** in RMA and pick your plugin folder. RMA stages, validates, shows every power and contribution for approval, and pins the approved record.
+Open **Skills & Plugins > Plugins > Install a plugin > Folder** in RMA and pick your plugin folder. RMA stages, validates, shows every power and contribution for approval, and pins the approved record.
 
 ---
 
@@ -67,7 +67,7 @@ Open **Plugins > Install from a file or link > Folder** in RMA and pick your plu
 
 ## Important Naming Note (RMA vs `openremote`)
 
-The product is **RMA** (`rma.moreweb.space`, `@morewebs/rma`, `@morewebs/rma-sdk`), while the runtime wire protocol keeps its original `openremote` identifiers for compatibility:
+The product is **RMA** ([rma.sh](https://rma.sh), `@morewebs/rma`, `@morewebs/rma-sdk`), while the runtime wire protocol keeps its original `openremote` identifiers for compatibility:
 
 - Manifest filename: `openremote.json`
 - Browser frame global: `window.openremote`

@@ -25,7 +25,7 @@ const client = await RmaClient.connect()
   - `const chat = await client.chats.create({ app, workspace, model, effort, permissionMode, botId })` (pass `botId` to bind a persistent Bot's soul, memory, and bot MCP tools)
   - Manage declarative ACP harnesses live via `client.acp.list()` and `client.acp.save(harnesses)` (`GET` / `PUT /acp/harnesses`).
   - `await client.chats.send(chat.id, prompt)` (use `queue()` or `steer()` during an active turn)
-  - Iterate `for await (const ev of client.chats.stream(chat.id, { after: 0, signal }))` and stop cleanly with `AbortController` on `turn_completed`.
+  - Iterate `for await (const ev of client.chats.stream(chat.id, { after: 0, signal }))` and stop cleanly with `AbortController` on `turn.completed` (the answer arrives as `message.delta`).
   - Handle approvals via `client.chats.decisions(chat.id)` and `client.chats.answerDecision(decisionId, choice)`.
 - **Safe experimentation with snapshots & fork**:
   - Inspect per-turn git snapshots via `client.chats.snapshots(chat.id)`.

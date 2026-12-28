@@ -193,7 +193,7 @@ or.composer.onClick(async ({ input, composer }) => {
   }
 })
 `,
-      'README.md': `# ${title}\n\nInstall in RMA via **Plugins > Install from a file or link > Folder** and select this folder.\n`,
+      'README.md': `# ${title}\n\nInstall in RMA via **Skills & Plugins > Plugins > Install a plugin > Folder** and select this folder.\n`,
     });
   } else if (template === 'js-view') {
     writeFiles(outDir, {
@@ -296,7 +296,7 @@ or.composer.onClick(async ({ input, composer }) => {
 </body>
 </html>
 `,
-      'README.md': `# ${title}\n\nInstall in RMA via **Plugins > Install from a file or link > Folder**.\n`,
+      'README.md': `# ${title}\n\nInstall in RMA via **Skills & Plugins > Plugins > Install a plugin > Folder**.\n`,
     });
   } else if (template === 'process-tools' || template === 'process-fullstack') {
     const fullstack = template === 'process-fullstack';
@@ -851,8 +851,8 @@ await client.chats.send(chat.id, 'Summarize this repository in 3 bullets.')
 
 const ac = new AbortController()
 for await (const ev of client.chats.stream(chat.id, { after: 0, signal: ac.signal })) {
-  if (ev.data?.type === 'text_delta') process.stdout.write(ev.data.text)
-  if (ev.data?.type === 'turn_completed') ac.abort()
+  if (ev.data?.type === 'message.delta') process.stdout.write(ev.data.text)
+  if (ev.data?.type === 'turn.completed') ac.abort()
 }
 console.log()
 `,

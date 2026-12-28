@@ -69,6 +69,8 @@ Key manifest rules:
 - `settings`: only `"live"` is valid (any other non-null value is refused at install). Without `"live"`, RMA stores model/effort changes and restarts an idle driver onto them.
 - `steers_mid_turn: true` implies `one_prompt_at_a_time: false`; setting both to `true` is refused.
 - `mcp: true` forwards user MCP servers in `spawn.mcp_servers` and `spawn.allowed_tools`. Adding top-level `powers: ["agent_tools"]` also hands the driver RMA's per-chat `openremote` MCP server (browser, team, plugin tools); adding `"read_chats"` adds pre-approved `mcp__openremote__agents_*` read tools.
+- `attachments: true` says the driver takes pictures. Without it, `prompt` never carries `images`.
+- `prompt_on_command_line: true` says the agent gets the message on its command line. RMA then keeps messages shorter.
 - One plugin may carry BOTH a `harness` block AND an `entry` + `contributes.tools`!
 
 ## Icon
@@ -121,7 +123,7 @@ RMA spawns one driver process per chat and exchanges newline-delimited JSON on s
 | `type` | Fields | Meaning |
 |---|---|---|
 | `spawn` | `cwd`, `model`, `permission_mode`, `effort`, `resume`, `fast`, `mcp_servers`, `allowed_tools` | Start or resume (`resume` = prior `session_ref`) the underlying agent |
-| `prompt` | `text` | Deliver a user prompt |
+| `prompt` | `text`, `images` | Deliver a user prompt. `images` (`[{mime, data}]`, base64) is sent only when the harness block says `attachments: true` |
 | `interrupt` | - | Cancel the active turn (forward Esc/Ctrl-C; after <= 5s emit `turn_completed` with `coarse: "interrupted"`) |
 | `answer` | `harness_ref`, `choice` | Reply to an `approval_requested` event |
 | `settings` | `model`, `effort`, `fast` | Live change (only when `settings: "live"`). Emit `model_reported` or `settings_refused`. Note: `permission_mode` is not sent in live `settings` |
@@ -135,11 +137,14 @@ RMA spawns one driver process per chat and exchanges newline-delimited JSON on s
 | `model_reported` | `model` | Updates the console model chip |
 | `settings_refused` | `message` | Shown as a one-line chat note |
 | `commands_listed` | `names` | Invalidates cached `/` menu if new commands appeared |
-| `text` / `text_delta` | `text` | Assistant answer chunks or full block |
+| `text_delta` | `text` | Assistant answer chunks |
+| `text` | `text` | The full block. Send it after its chunks: RMA keeps this one |
 | `reasoning` / `reasoning_delta` | `text` | Thinking / reasoning stream |
+| `thinking_tokens` | `tokens` | How much it thought, once a turn, before `turn_completed` |
 | `tool_started` | `tool_use_id`, `name`, `input` | Opens a tool card in the chat |
-| `tool_result` | `tool_use_id`, `name`, `text`, `is_error` | Closes the tool card |
+| `tool_result` | `tool_use_id`, `name`, `text`, `is_error`, `images` | Closes the tool card |
 | `approval_requested` | `harness_ref`, `request`, `kind` (`"approval"` or `"question"`), `options` (`[{id,label}]`), `tool_name`, `summary`, `interrupts_turn`, `session_grant` | Opens an interactive decision card; `interrupts_turn` lists choices that terminate the turn; `session_grant` lists choices that approve `tool_name` for the rest of the chat |
+| `decision_closed` | `harness_ref` | The request no longer needs an answer |
 | `turn_completed` | `subtype`, `coarse` (`"completed" \| "interrupted" \| "failed"`), `is_error`, `error_message` | Never synthesize a successful `turn_completed`; only `"interrupted"` may be synthesized after `interrupt` |
 | `context_used` | `used`, `window` | Drives the context meter ring |
 | `turn_cost` | `cost_usd` | Drives the cost readout |

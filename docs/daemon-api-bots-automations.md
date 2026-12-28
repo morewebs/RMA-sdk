@@ -115,4 +115,4 @@ Automations run recurring or webhook-triggered prompts on a chosen App and works
 
 For multi-machine E2EE sync or custom web/mobile clients:
 - RMA's zero-knowledge Noise KK relay (`openremote-relay`) can be self-hosted (see `RMA-app/docs/self-hosting-relay.md`) with `/v1/openremote/relay` and `/v1/openremote/g/{room}` endpoints.
-- Peer devices reach 43 allowlisted daemon routes (`PEER_ROUTES`, documented in `RMA-app/docs/cloud-trust-model.md`) across 4 trust tiers (`Sync`, `Machine`, `Chat`, `Read`) over Noise KK + binary stream framing (`openremote-webpeer`).
+- Peer devices reach only allowlisted daemon routes (`PEER_ROUTES`, listed in `RMA-app/docs/cloud-trust-model.md`) across 4 trust tiers (`Sync`, `Machine`, `Chat`, `Read`) over Noise KK + binary stream framing (`openremote-webpeer`).

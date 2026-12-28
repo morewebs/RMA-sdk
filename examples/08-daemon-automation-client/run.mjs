@@ -24,7 +24,7 @@ async function main() {
   console.log('Available Apps:', available.join(', ') || '(none)');
 
   const { bots } = await client.bots.list();
-  const plugins = await client.plugins.list();
+  const { plugins } = await client.plugins.list();
   console.log(`Installed plugins: ${plugins.length} | Configured bots: ${bots.length}`);
 
   const prompt = flag('--prompt', null);
@@ -42,16 +42,16 @@ async function main() {
   for await (const ev of client.chats.stream(chat.id, { after: 0, signal: ac.signal })) {
     const payload = ev.data;
     if (payload && typeof payload === 'object') {
-      if (payload.type === 'text_delta' && typeof payload.text === 'string') {
+      if (payload.type === 'message.delta' && typeof payload.text === 'string') {
         process.stdout.write(payload.text);
-      } else if (payload.type === 'turn_completed') {
+      } else if (payload.type === 'turn.completed') {
         process.stdout.write('\n');
         ac.abort();
       }
     }
   }
 
-  const snapshots = await client.chats.snapshots(chat.id);
+  const { snapshots } = await client.chats.snapshots(chat.id);
   console.log(`Recorded turn snapshots: ${snapshots.length}`);
 }
 
