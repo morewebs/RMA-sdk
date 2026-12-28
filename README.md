@@ -2,7 +2,7 @@
 
 Everything humans and coding agents need to build on top of [RMA](https://github.com/morewebs/RMA) - plugins, sandboxed UI views, composer actions, WebAssembly tools, native process tools, custom coding-agent harnesses, ACP agents, Claude Code content packs, persistent bots, webhooks, community marketplaces, and external daemon clients.
 
-To install and use RMA itself, read [docs.rma.sh](https://docs.rma.sh/).
+To install and use RMA itself, read [docs.rma.sh](https://docs.rma.sh/). It also has a [first plugin](https://docs.rma.sh/start/first-plugin) in two files, and a reference for the [plugin manifest](https://docs.rma.sh/reference/plugin-manifest), the [HTTP API](https://docs.rma.sh/reference/http-api) and the [JavaScript SDK](https://docs.rma.sh/reference/sdk).
 
 ## First Five Minutes
 
