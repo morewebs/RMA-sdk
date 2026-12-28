@@ -25,6 +25,13 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: 24
+      # The repository carries the example programs for Windows only.
+      - name: Build the example programs
+        if: runner.os == 'Linux'
+        run: |
+          for example in 03-process-workspace-inspector 05-harness-minimal 11-process-turn-memory; do
+            bash "examples/$example/build.sh"
+          done
       - run: npm test
       - run: npm run validate:skills
       - run: npm run validate:examples
