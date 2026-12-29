@@ -135,6 +135,7 @@ RMA spawns one driver process per chat and exchanges newline-delimited JSON on s
 |---|---|---|
 | `initialized` | `session_ref`, `model`, `permission_mode` | Required response to `spawn` (`session_ref` may be `""`) |
 | `model_reported` | `model` | Updates the console model chip |
+| `title` | `title` | What the CLI itself calls the conversation. Replaces the start of the first message as the chat's name, never a name the user typed |
 | `settings_refused` | `message` | Shown as a one-line chat note |
 | `commands_listed` | `names` | Invalidates cached `/` menu if new commands appeared |
 | `text_delta` | `text` | Assistant answer chunks |
