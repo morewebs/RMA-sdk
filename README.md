@@ -1,6 +1,6 @@
 # rma-sdk
 
-Everything humans and coding agents need to build on top of [RMA](https://github.com/morewebs/RMA) - plugins, sandboxed UI views, composer actions, WebAssembly tools, native process tools, custom coding-agent harnesses, ACP agents, Claude Code content packs, persistent bots, webhooks, community marketplaces, and external daemon clients.
+Everything humans and coding agents need to build on top of [RMA](https://rma.sh) - plugins, sandboxed UI views, composer actions, WebAssembly tools, native process tools, custom coding-agent harnesses, ACP agents, Claude Code content packs, persistent bots, webhooks, community marketplaces, and external daemon clients.
 
 To install and use RMA itself, read [docs.rma.sh](https://docs.rma.sh/). It also has a [first plugin](https://docs.rma.sh/start/first-plugin) in two files, and a reference for the [plugin manifest](https://docs.rma.sh/reference/plugin-manifest), the [HTTP API](https://docs.rma.sh/reference/http-api) and the [JavaScript SDK](https://docs.rma.sh/reference/sdk).
 
@@ -97,4 +97,4 @@ Every doc, schema, helper, and skill in this repository uses the exact names the
 
 ## License
 
-This SDK kit (docs, skills, CLI, schemas, helper crates, and examples) is **MIT** licensed so you can build open-source or commercial plugins freely. The RMA app and daemon are licensed separately: `MPL-2.0` in releases after v0.6.21. See the [license section of the RMA README](https://github.com/morewebs/RMA#license) for earlier releases.
+This SDK kit (docs, skills, CLI, schemas, helper crates, and examples) is **MIT** licensed so you can build open-source or commercial plugins freely. The RMA app and daemon are licensed separately under `MPL-2.0`.
