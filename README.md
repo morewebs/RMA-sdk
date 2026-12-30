@@ -97,4 +97,4 @@ Every doc, schema, helper, and skill in this repository uses the exact names the
 
 ## License
 
-This SDK kit (docs, skills, CLI, schemas, helper crates, and examples) is **MIT** licensed so you can build open-source or commercial plugins freely. The RMA app and daemon are licensed separately under `MPL-2.0`.
+This SDK kit (docs, skills, CLI, schemas, helper crates, and examples) is **MIT** licensed so you can build open-source or commercial plugins freely. The published `@morewebs/rma-sdk` client package in the [RMA repository](https://github.com/morewebs/RMA/tree/main/packages/sdk) is maintained separately and remains `Apache-2.0`. The RMA app and daemon are licensed separately under `MPL-2.0`.
